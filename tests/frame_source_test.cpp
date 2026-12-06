@@ -118,16 +118,17 @@ TEST(FrameSource, SizeCanUnderReportTheLogicalScreen) {
   if (!gifAvailable()) {
     GTEST_SKIP() << kNoGifPlugin;
   }
-  // A 1x1 frame on a 4096x2048 screen: size() reports 1x1 but read() returns the composed 4096x2048 canvas,
-  // so a size() pre-check cannot bound GIF memory; the post-read check and the allocation limit do.
+  // A 1x1 frame on a 4096x2048 screen. Qt can report the frame size or the logical screen before decoding.
+  // The decoded canvas is the logical screen in both cases.
   auto bytes =
       gif::bytes("GIF89a", {{.delayCs = 10, .second = false}, {.delayCs = 10, .second = true}}, -1, 4096, 2048);
   QBuffer buffer(&bytes);
   ASSERT_TRUE(buffer.open(QIODevice::ReadOnly));
   QImageReader reader(&buffer);
-  EXPECT_EQ(reader.size(), QSize(1, 1));
-  const auto image = reader.read();
-  EXPECT_EQ(image.size(), QSize(4096, 2048));
+  const QSize logicalSize(4096, 2048);
+  const auto reportedSize = reader.size();
+  EXPECT_TRUE(reportedSize == QSize(1, 1) || reportedSize == logicalSize);
+  EXPECT_EQ(reader.read().size(), logicalSize);
 }
 
 TEST(FrameSource, AllocationLimitAppliesToEachReadNotTheSequence) {
