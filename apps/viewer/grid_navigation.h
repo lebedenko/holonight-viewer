@@ -5,9 +5,9 @@
 
 #include <QObject>
 #include <QtQml/qqmlregistration.h>
+#include <QtTypes>
 
 #include <HolonightFileBrowser/grid_navigation.h>
-#include <cstdint>
 
 class GridNavigation : public QObject {
   Q_OBJECT
@@ -15,7 +15,7 @@ class GridNavigation : public QObject {
   QML_SINGLETON
 
  public:
-  enum class Move : std::uint8_t { Previous, Next, RowUp, RowDown, PageUp, PageDown, First, Last };
+  enum class Move : quint8 { Previous, Next, RowUp, RowDown, PageUp, PageDown, First, Last };
   Q_ENUM(Move)
 
   explicit GridNavigation(QObject* parent = nullptr) : QObject(parent) {}

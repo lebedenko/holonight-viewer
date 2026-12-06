@@ -1,3 +1,4 @@
+#include "drag_enter_event.h"
 #include "image_canvas.h"
 #include "image_document.h"
 #include "image_runtime.h"
@@ -6,7 +7,6 @@
 #include <QAccessible>
 #include <QDBusConnection>
 #include <QDir>
-#include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -314,7 +314,7 @@ TEST(Viewer, OpeningCanvasAndAdapters) {
     QMimeData mime;
     mime.setUrls(urls);
     const QPoint point(window->width() / 2, window->height() / 2);
-    QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    auto enter = viewer_test::makeDragEnterEvent(point, mime);
     QCoreApplication::sendEvent(window, &enter);
     QDropEvent drop(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QCoreApplication::sendEvent(window, &drop);

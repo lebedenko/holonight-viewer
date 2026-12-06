@@ -1,7 +1,7 @@
+#include "drag_enter_event.h"
 #include "synthetic_thumbnails.h"
 #include "viewer_controller.h"
 
-#include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QElapsedTimer>
 #include <QMimeData>
@@ -398,7 +398,7 @@ TEST(GridMode, DroppingAFileLeavesTheGrid) {
   QMimeData mime;
   mime.setUrls({photo(9)});
   const QPoint point(fixture.window->width() / 2, fixture.window->height() / 2);
-  QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+  auto enter = viewer_test::makeDragEnterEvent(point, mime);
   QCoreApplication::sendEvent(fixture.window, &enter);
   QDropEvent drop(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
   QCoreApplication::sendEvent(fixture.window, &drop);

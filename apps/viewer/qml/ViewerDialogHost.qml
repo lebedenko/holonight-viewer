@@ -63,9 +63,24 @@ Item {
         onAccepted: portalFileChooser.openBuiltInChooser()
         onRejected: root.cancelOpen()
 
-        contentItem: Controls.Label {
-            text: qsTr("The system chooser closed without returning a file.")
-            wrapMode: Text.WordWrap
+        contentItem: Item {
+            id: recoveryContent
+            // Keep the dialog's intrinsic width independent of the wrapped layout.
+            implicitWidth: recoveryMessageMetrics.advanceWidth
+            implicitHeight: recoveryMessage.implicitHeight
+
+            Controls.Label {
+                id: recoveryMessage
+                width: recoveryContent.width
+                text: qsTr("The system chooser closed without returning a file.")
+                wrapMode: Text.WordWrap
+            }
+
+            TextMetrics {
+                id: recoveryMessageMetrics
+                text: recoveryMessage.text
+                font: recoveryMessage.font
+            }
         }
 
         footer: Controls.DialogButtonBox {

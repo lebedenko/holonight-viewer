@@ -368,9 +368,9 @@ TEST(PortalFileChooser, CancelBeforeReplyClosesReturnedHandle) {
 }
 
 namespace {
-// Captures warnings so export fallbacks can be asserted silent.
+// Captures Viewer and portal warnings while retaining normal test output.
 struct WarningCollector {
-  QStringList warnings;
+  mutable QStringList warnings;
   QtMessageHandler previous = nullptr;
   static WarningCollector*& active() {
     static WarningCollector* collector = nullptr;
@@ -519,6 +519,7 @@ TEST(PortalViewer, CtrlOUsesPortalForSelectionCancelAndErrors) {
 }
 
 TEST(PortalViewer, CancellationRestoresFocusedControl) {
+  const WarningCollector collector;
   PortalViewerFixture fixture;
   ASSERT_TRUE(fixture.load());
   auto* control = fixture.window->findChild<QQuickItem*>(QStringLiteral("actionsButton"));
@@ -539,6 +540,9 @@ TEST(PortalViewer, CancellationRestoresFocusedControl) {
     EXPECT_EQ(fixture.window->activeFocusItem(), control);
     EXPECT_FALSE(fixture.dialogExists());
   }
+  const auto bindingLoops =
+      collector.warnings.filter(QStringLiteral("ViewerDialogHost.qml")).filter(QStringLiteral("Binding loop detected"));
+  EXPECT_TRUE(bindingLoops.isEmpty()) << bindingLoops.join('\n').toStdString();
 }
 
 TEST(PortalViewer, ExternalDialogReleaseResetsFallback) {
