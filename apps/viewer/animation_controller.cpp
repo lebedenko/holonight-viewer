@@ -4,10 +4,8 @@
 
 #include <QMetaObject>
 
+#include <HolonightFileBrowser/preview/runtime_options.h>
 #include <algorithm>
-
-AnimationController::AnimationController(QObject* parent)
-    : AnimationController(std::make_unique<QtPlaybackClock>(), makeQtGifFrameSource, Execution::Threaded, parent) {}
 
 AnimationController::AnimationController(std::unique_ptr<PlaybackClock> clock, FrameSourceFactory factory,
                                          Execution execution, QObject* parent)
@@ -24,16 +22,20 @@ AnimationController::AnimationController(std::unique_ptr<PlaybackClock> clock, F
   if (execution_ == Execution::Threaded) {
     context_ = new QObject;
     context_->moveToThread(&thread_);
+    connect(&thread_, &QThread::finished, context_, [this] { streamer_->retire(); }, Qt::DirectConnection);
     connect(&thread_, &QThread::finished, context_, &QObject::deleteLater);
   }
 }
 
 AnimationController::~AnimationController() {
-  generation_->fetch_add(1);
+  cancelSession();
   thread_.quit();
   thread_.wait();
   // A thread that never ran never fired the deleteLater connection.
   delete context_.data();
+  if (execution_ == Execution::Inline) {
+    streamer_->retire();
+  }
 }
 
 void AnimationController::command(std::function<void(FrameStreamer&, quint64)> action) {
@@ -46,7 +48,8 @@ void AnimationController::command(std::function<void(FrameStreamer&, quint64)> a
     thread_.start();
   }
   QMetaObject::invokeMethod(
-      context_, [streamer = streamer_.get(), action = std::move(action), generation] { action(*streamer, generation); },
+      context_,
+      [streamer = streamer_.get(), action = std::move(action), generation] mutable { action(*streamer, generation); },
       Qt::QueuedConnection);
 }
 
@@ -70,25 +73,38 @@ void AnimationController::resetSession() {
   publish();
 }
 
-void AnimationController::start(const QString& path, QSize firstFrameSize) {
+void AnimationController::cancelSession() {
+  generation_->fetch_add(1);
+  if (cancelled_) {
+    cancelled_->store(true);
+    cancelled_.reset();
+  }
+}
+
+void AnimationController::start(const QString& path, const QImage& displayed) {
   if (shut_down_) {
     return;
   }
-  generation_->fetch_add(1);
+  cancelSession();
   resetSession();
   active_ = true;
   start_ms_ = clock_->nowMs();
-  command([path, firstFrameSize](FrameStreamer& streamer, quint64 generation) {
-    streamer.open(generation, path, firstFrameSize);
+  cancelled_ = std::make_shared<std::atomic_bool>(false);
+  command([path, displayed = QImage(displayed), cancelled = cancelled_](FrameStreamer& streamer,
+                                                                        quint64 generation) mutable {
+    streamer.open(generation, path, std::move(displayed), std::move(cancelled));
   });
 }
 
 void AnimationController::stop() {
-  generation_->fetch_add(1);
+  if (shut_down_) {
+    return;
+  }
+  cancelSession();
   const bool was_active = active_;
   resetSession();
   if (was_active) {
-    command([](FrameStreamer& streamer, quint64 generation) { streamer.close(generation); });
+    command([](FrameStreamer& streamer, quint64) { streamer.close(); });
   }
 }
 
@@ -97,9 +113,12 @@ void AnimationController::shutdown() {
     return;
   }
   shut_down_ = true;
-  generation_->fetch_add(1);
+  cancelSession();
   resetSession();
-  if (execution_ == Execution::Inline || !thread_.isRunning()) {
+  if (execution_ == Execution::Inline) {
+    streamer_->retire();
+  }
+  if (!thread_.isRunning()) {
     QMetaObject::invokeMethod(this, &AnimationController::shutdownFinished, Qt::QueuedConnection);
     return;
   }
@@ -164,9 +183,19 @@ void AnimationController::recompute() {
   }
 }
 
-void AnimationController::fail() {
+void AnimationController::fail(const StreamEvent& event) {
   failed_ = true;
-  notice_ = tr("Playback stopped: damaged frame");
+  switch (event.failure) {
+    case FrameResult::Status::Unavailable:
+      notice_ = tr("GIF playback is unavailable");
+      break;
+    case FrameResult::Status::RuntimeFailure:
+      notice_ = HolonightFileBrowser::imageRuntimeError(event.runtime);
+      break;
+    default:
+      notice_ = tr("Playback stopped: damaged frame");
+      break;
+  }
   next_.reset();
   running_ = false;
   clock_->disarm();
@@ -180,18 +209,10 @@ void AnimationController::handle(StreamEvent event) {
   using Kind = StreamEvent::Kind;
   switch (event.kind) {
     case Kind::Opened:
-      if (!event.ok) {
-        active_ = false;  // not readable as a sequence: remains an ordinary still image
-        return;
-      }
-      current_delay_ms_ = clampFrameDelay(event.delay_ms);
-      prime_deadline_ = start_ms_ + current_delay_ms_;
-      return;
-    case Kind::Info:
-      loop_ = LoopPolicy::fromQt(event.info.loop_count);
-      if (event.info.frame_count > 1 && frame_count_ == 0) {
-        frame_count_ = event.info.frame_count;
-        publish();
+      loop_ = LoopPolicy::fromDeclaration(event.loop_declaration);
+      prime_deadline_ = (event.image.isNull() ? start_ms_ : clock_->nowMs()) + clampFrameDelay(event.delay_ms);
+      if (!event.image.isNull()) {
+        emit frameReady(event.image);
       }
       return;
     case Kind::Frame: {
@@ -211,18 +232,16 @@ void AnimationController::handle(StreamEvent event) {
       return;
     }
     case Kind::End: {
-      // The displayed frame is the last of the sequence.
-      if (frame_count_ == 0 && animated_) {
-        frame_count_ = frame_index_ + 1;
-      }
+      frame_count_ = event.frame_count;
       if (!animated_) {
-        // Single-frame file: it stays an ordinary still image and the reader is released.
         active_ = false;
-        command([](FrameStreamer& streamer, quint64 generation) { streamer.close(generation); });
+        publish();
         return;
       }
       if (loop_.morePlays(plays_done_)) {
-        ++plays_done_;
+        if (!loop_.infinite) {
+          ++plays_done_;
+        }
         read_index_ = 0;
         command([](FrameStreamer& streamer, quint64 generation) { streamer.rewind(generation); });
       } else {
@@ -233,7 +252,7 @@ void AnimationController::handle(StreamEvent event) {
       return;
     }
     case Kind::Failed:
-      fail();
+      fail(event);
       publish();
       return;
   }
@@ -267,11 +286,13 @@ void AnimationController::step() {
     }
     deadline_ = next_deadline;
     frame_index_ = frame.index;
-    current_delay_ms_ = frame.delay_ms;
     arm();
+    const auto generation = generation_->load();
     emit frameReady(frame.image);
     publish();
-    command([](FrameStreamer& streamer, quint64 generation) { streamer.readNext(generation); });
+    if (generation == generation_->load()) {
+      command([](FrameStreamer& streamer, quint64 current) { streamer.readNext(current); });
+    }
     return;
   }
   if (end_pending_) {

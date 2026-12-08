@@ -55,8 +55,9 @@ def main():
     command = args.command[1:] if args.command[:1] == ['--'] else args.command
     if not command:
         parser.error('Executable required')
-    if args.lane == 'host' and (args.runtime is None or not (args.runtime / 'manifest.json').is_file()):
-        parser.error('Host selection requires --runtime with manifest.json')
+    if args.lane == 'host' and (args.runtime is None or not any(
+            (args.runtime / name).is_file() for name in ('manifest.json', 'current'))):
+        parser.error('Host selection requires --runtime pointing to an Images bundle or managed runtime')
     if args.lane == 'host':
         command += ['--image-runtime', str(args.runtime.resolve())]
     os.environ.update(QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software', QT_QPA_PLATFORMTHEME='')

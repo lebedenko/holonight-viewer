@@ -151,14 +151,19 @@ TEST(Release, GifFixturesAreSequencesWithTheirDelaysAndLoops) {
       EXPECT_EQ(reader.nextImageDelay(), delay) << name;
     }
   }
-  // Both revisions are opened and played by the viewer itself.
+  const bool canPlay = viewer_test::gifPlaybackAvailable();
   ImageDocument document{viewer_test::imageRuntime};
   for (const auto* name : {"sample.gif", "gif87a.gif", "transparent.gif"}) {
     document.open({QUrl::fromLocalFile(QStringLiteral(RELEASE_FIXTURE_DIR) + "/" + name)});
     ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() != ImageDocument::Loading; })) << name;
     ASSERT_EQ(document.state(), ImageDocument::Ready) << name;
-    EXPECT_TRUE(QTest::qWaitFor([&] { return document.animation()->animated(); })) << name;
-    EXPECT_EQ(document.animation()->frameCount(), 2) << name;
+    if (canPlay) {
+      EXPECT_TRUE(QTest::qWaitFor([&] { return document.animation()->frameCount() == 2; })) << name;
+    } else {
+      EXPECT_TRUE(QTest::qWaitFor([&] { return !document.animation()->failureNotice().isEmpty(); })) << name;
+      EXPECT_EQ(document.animation()->failureNotice(), QStringLiteral("GIF playback is unavailable"));
+      EXPECT_FALSE(document.animation()->canToggle());
+    }
   }
 }
 

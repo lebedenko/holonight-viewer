@@ -211,7 +211,9 @@ transforms carry on during playback and never restart it. Playback pauses while
 Open, Image Information or Shortcut Help is active and while the window is hidden or
 minimized, and resumes afterwards unless you paused it yourself; losing focus alone
 does not pause. Copy takes the frame on screen. A single-frame GIF behaves as a still
-image. Frame compositing (transparency, disposal) is Qt's GIF handler's.
+image. The protected Images runtime uses GIFLIB for frame compositing, including
+transparency and disposal. If the selected runtime lacks GIF session support, Viewer
+displays the still frame and shows “GIF playback is unavailable”.
 
 ### Image Information and Shortcut Help
 
@@ -319,9 +321,10 @@ Only PNG, JPEG (`jpeg`, `jpg`, `jpe`), BMP, TIFF (`tiff`, `tif`), WebP and GIF a
 accepted; additional host Qt plugins do not extend this list. Untagged pixels and
 Qt's named color spaces are supported. Other valid color profiles are rejected without
 conversion or profile removal. A missing or invalid runtime fails the request without
-in-process fallback. GIF playback after the first frame and SVG remain in-process;
-this is static-raster isolation, not complete Viewer isolation. See the
-[consumer contract and host acceptance](docs/sdd/isolated-static-raster/DESIGN.md).
+in-process fallback. GIF playback also uses Images isolation when a protected
+GIF-capable runtime is available. Viewer renders SVG in its own process. See the
+[still decoding contract](docs/sdd/isolated-static-raster/DESIGN.md) and
+[GIF playback design](docs/sdd/gif-animation-playback/DESIGN.md#sandboxed-playback).
 
 SVG renders as true vector graphics, staying crisp at any zoom level instead of being
 decoded to a fixed-resolution raster; it is not subject to the pixel/decoded-image
@@ -526,13 +529,11 @@ Performance acceptance requires explicit user review of the measured tradeoffs.
   worker by absolute path, file size and modification time, so edits that preserve
   both need Ctrl+R. GIF frame zero may be retained only as a budgeted LRU entry;
   neighbor prefetch never changes the foreground document's cache allowance.
-- **Animation:** frames are decoded one at a time on a dedicated thread through a
-  single reader per file; the controller holds only the displayed frame and one
-  look-ahead, never a list of frames. The canvas swaps each frame in place, so zoom,
-  pan and fit are untouched. Qt's GIF handler cannot rewind, so looping reopens the
-  file, and its frame count comes from a whole-file scan that runs after the first two
-  frames so it never delays playback. Timing is scheduled against deadlines on an
-  injectable clock rather than by sleeping.
+- **Animation:** GIF playback requires a protected Images runtime with GIF session
+  support. The still frame appears first, then playback uses the sandboxed GIFLIB
+  frames with one frame of look-ahead. The canvas swaps frames in place, preserving
+  zoom, pan and fit. Replay uses the captured GIF bytes, and Viewer learns the
+  frame count when decoding reaches the end.
 - **SVG:** rendered directly as vector geometry every frame, never rasterized to a
   cached `QImage`, so it never enters the decode cache and stays crisp through an
   interactive zoom. The Image Information thumbnail still rasterizes it (bounded, on

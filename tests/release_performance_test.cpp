@@ -288,7 +288,7 @@ TEST(ReleasePerformance, NativeWorkflow) {
 // Opt-in like the exercises above. A 32 MP animation (8000 x 4000 screen, so 122 MiB per frame) must play without
 // the GUI thread ever stalling for 50 ms: decoding is off-thread and a swap only shares a QImage and repaints.
 TEST(ReleasePerformance, AnimatedGifFrameSwap) {
-  if (!qEnvironmentVariableIsSet("VIEWER_PERFORMANCE") || !gif::available()) {
+  if (!qEnvironmentVariableIsSet("VIEWER_PERFORMANCE") || !viewer_test::gifPlaybackAvailable()) {
     GTEST_SKIP() << "Opt-in release performance exercise";
   }
   QDir().mkpath(QStringLiteral(VIEWER_FIXTURE_DIR));
@@ -345,7 +345,7 @@ TEST(ReleasePerformance, AnimatedGifFrameSwap) {
 // The frame count comes from a whole-file scan on the animation thread. A 200 MiB file (a large comment block after
 // two small frames) makes that scan slow; opening and displaying must not wait for it.
 TEST(ReleasePerformance, AnimatedGifScanNeverBlocksTheGui) {
-  if (!qEnvironmentVariableIsSet("VIEWER_PERFORMANCE") || !gif::available()) {
+  if (!qEnvironmentVariableIsSet("VIEWER_PERFORMANCE") || !viewer_test::gifPlaybackAvailable()) {
     GTEST_SKIP() << "Opt-in release performance exercise";
   }
   QDir().mkpath(QStringLiteral(VIEWER_FIXTURE_DIR));

@@ -1,80 +1,105 @@
 #include "frame_source.h"
 
 #include <QFile>
-#include <QImageReader>
+#include <QFileInfo>
 
 #include <HolonightFileBrowser/preview/image_limits.h>
+#include <utility>
 
 namespace {
-class QtGifFrameSource final : public FrameSource {
+using namespace HolonightImages;
+
+class GifFrameSource final : public FrameSource {
  public:
-  bool open(const QString& path) override {
-    close();
-    file_.setFileName(path);
-    if (!file_.open(QIODevice::ReadOnly) || file_.size() > kFileLimitBytes) {
-      file_.close();
-      return false;
+  explicit GifFrameSource(QString runtimeDirectory) : runtime_directory_(std::move(runtimeDirectory)) {}
+
+  FrameResult open(const QString& path, const std::atomic_bool& cancelled) override {
+    if (!owner_) {
+      // Construction selects the first generation. Each later open reselects it.
+      owner_.emplace(runtime_directory_);
+    } else {
+      owner_->refresh();
     }
-    return startReader();
-  }
-  FrameResult readFrame() override {
-    if (!reader_) {
+    auto lease = owner_->acquire();
+    if (owner_->launchesDisabled()) {
+      return {.status = FrameResult::Status::RuntimeFailure, .runtime = RuntimeStatus::CleanupFailure};
+    }
+    if (!lease && !runtime_directory_.isEmpty() && QFileInfo::exists(runtime_directory_ + "/current")) {
+      return {.status = FrameResult::Status::RuntimeFailure, .runtime = RuntimeStatus::Unavailable};
+    }
+    if (!lease.supportsGifSessions()) {
+      return {.status = FrameResult::Status::Unavailable};
+    }
+    QFile file(path);
+    if (cancelled.load() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
       return {};
     }
-    auto image = reader_->read();
-    const int delay = reader_->nextImageDelay();
-    if (image.isNull()) {
-      // A null read is a clean end only when the file declared no further frames.
-      if (info_.frame_count <= 0) {
-        info_.frame_count = reader_->imageCount();
-      }
-      const bool ended = info_.frame_count > 0 && frames_read_ >= info_.frame_count;
-      return {.status = ended ? FrameResult::Status::EndOfSequence : FrameResult::Status::Damaged};
+    session_ = std::make_unique<GifSession>(std::move(lease));
+    return readFirst(session_->open(file, kRasterLimits, cancelled), cancelled);
+  }
+
+  FrameResult readFrame(const std::atomic_bool& cancelled) override {
+    auto reply = session_->nextFrame(cancelled);
+    if (reply.runtime != RuntimeStatus::Success) {
+      return {.status = FrameResult::Status::RuntimeFailure, .runtime = reply.runtime};
     }
-    image.convertTo(QImage::Format_ARGB32_Premultiplied);
-    if (!acceptableImage(image)) {
+    if (!reply.result) {
       return {};
     }
-    image.setDevicePixelRatio(1);
-    ++frames_read_;
-    return {.status = FrameResult::Status::Ok, .image = std::move(image), .delay_ms = delay};
-  }
-  bool rewind() override {
-    if (!file_.isOpen() || !file_.seek(0)) {
-      return false;
+    switch (reply.result->status) {
+      case GifFrameStatus::Frame:
+        reply.result->image.convertTo(QImage::Format_ARGB32_Premultiplied);
+        return {
+            .status = FrameResult::Status::Ok,
+            .image = std::move(reply.result->image),
+            .delay_ms = reply.result->delayMilliseconds,
+        };
+      case GifFrameStatus::End:
+        return {.status = FrameResult::Status::EndOfSequence};
+      case GifFrameStatus::Damaged:
+        return {};
     }
-    return startReader();
+    Q_UNREACHABLE();
   }
-  SequenceInfo scan() override {
-    if (!reader_) {
-      return {};
+
+  FrameResult restart(const std::atomic_bool& cancelled) override {
+    return readFirst(session_->restart(cancelled), cancelled);
+  }
+
+  [[nodiscard]] std::optional<quint16> loopDeclaration() const override { return loop_declaration_; }
+
+  RuntimeStatus close() override {
+    if (!session_) {
+      return RuntimeStatus::Success;
     }
-    info_ = {.frame_count = reader_->imageCount(), .loop_count = reader_->loopCount()};
-    return info_;
-  }
-  void close() override {
-    reader_.reset();
-    file_.close();
-    frames_read_ = 0;
-    info_ = {};
+    const auto status = session_->close().runtime;
+    session_.reset();
+    return status;
   }
 
  private:
-  bool startReader() {
-    reader_.reset();
-    frames_read_ = 0;
-    reader_ = std::make_unique<QImageReader>(&file_);
-    if (!reader_->canRead()) {
-      reader_.reset();
-      return false;
+  FrameResult readFirst(const IsolatedResult<GifInfo>& reply, const std::atomic_bool& cancelled) {
+    if (reply.runtime != RuntimeStatus::Success) {
+      return {.status = FrameResult::Status::RuntimeFailure, .runtime = reply.runtime};
     }
-    return true;
+    if (!reply.result || reply.result->outcome != Outcome::Success) {
+      return {};
+    }
+    loop_declaration_ = reply.result->loopDeclaration;
+    auto first = readFrame(cancelled);
+    if (first.status == FrameResult::Status::EndOfSequence) {
+      return {};
+    }
+    return first;
   }
-  QFile file_;
-  std::unique_ptr<QImageReader> reader_;
-  int frames_read_ = 0;
-  SequenceInfo info_;
+
+  QString runtime_directory_;
+  std::optional<RuntimeOwner> owner_;
+  std::unique_ptr<GifSession> session_;
+  std::optional<quint16> loop_declaration_;
 };
 }  // namespace
 
-std::unique_ptr<FrameSource> makeQtGifFrameSource() { return std::make_unique<QtGifFrameSource>(); }
+std::unique_ptr<FrameSource> makeGifFrameSource(const QString& runtimeDirectory) {
+  return std::make_unique<GifFrameSource>(runtimeDirectory);
+}

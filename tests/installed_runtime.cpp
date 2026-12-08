@@ -1,17 +1,24 @@
 #include "image_canvas.h"
 #include "image_document.h"
 
+#include <QDeadlineTimer>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSet>
 #include <QTextStream>
+#include <QThread>
 #include <QTimer>
 
 #include <HolonightFileBrowser/preview/image_limits.h>
 #include <HolonightFileBrowser/preview_quick/thumbnail_provider.h>
 #include <algorithm>
 #include <array>
+#include <cstring>
 
 namespace {
 bool requiredDecodersAvailable() {
@@ -76,6 +83,152 @@ bool renderedFixture(QQmlApplicationEngine& engine, bool first) {
 
   return true;
 }
+// Drive the installed document and canvas while waiting for asynchronous host work.
+bool waitUntil(const auto& predicate) {
+  const QDeadlineTimer deadline(20000);
+  while (!predicate() && !deadline.hasExpired()) {
+    QCoreApplication::processEvents();
+    QThread::msleep(2);
+  }
+  return predicate();
+}
+
+QByteArray readBytes(const QString& path) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+QSet<QString> workerScopes() {
+  QSet<QString> scopes;
+  QDirIterator entries("/sys/fs/cgroup", {"holonight-images-*.scope"}, QDir::Dirs, QDirIterator::Subdirectories);
+  while (entries.hasNext()) {
+    scopes.insert(entries.next());
+  }
+  return scopes;
+}
+
+bool scopeHasStoppedWorker(const QString& scope) {
+  for (const auto& pid : readBytes(scope + "/cgroup.procs").simplified().split(' ')) {
+    for (const auto& line : readBytes("/proc/" + QString::fromLatin1(pid) + "/status").split('\n')) {
+      if (line.startsWith("State:") && line.contains("T (stopped)")) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool openReady(ImageDocument& document, const QString& path) {
+  document.open({QUrl::fromLocalFile(path)});
+  if (waitUntil([&] { return document.state() == ImageDocument::Ready || document.state() == ImageDocument::Error; }) &&
+      document.state() == ImageDocument::Ready) {
+    return true;
+  }
+  QTextStream(stderr) << "Still frame failed: " << document.error() << '\n';
+  return false;
+}
+
+bool verifyGifPixels(ImageDocument& document, ImageCanvas& canvas, const QString& fixture) {
+  QSet<int> seen;
+  bool exact = true;
+  const auto matches = [&](int index) {
+    const auto image = canvas.image().convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    const auto expected = readBytes(fixture + "/0-" + QString::number(index) + "-expected.rgba");
+    return image.size() == QSize(3, 2) && image.sizeInBytes() == expected.size() &&
+           std::memcmp(image.constBits(), expected.constData(), static_cast<size_t>(expected.size())) == 0;
+  };
+  QObject observations;
+  QObject::connect(&document, &ImageDocument::frameChanged, &observations, [&] {
+    const int index = document.animation()->frameIndex();
+    const bool match = matches(index);
+    QTextStream(stdout) << "Canvas frame " << index << ": " << (match ? "exact RGBA match" : "pixel mismatch") << '\n';
+    exact &= match;
+    seen.insert(index);
+  });
+  if (!openReady(document, fixture + "/fixture.gif")) {
+    return false;
+  }
+  const bool initial = matches(0);
+  QTextStream(stdout) << "Still canvas frame: " << (initial ? "exact RGBA match" : "pixel mismatch") << '\n';
+  return waitUntil([&] {
+           return document.animation()->frameCount() == 3 || !document.animation()->failureNotice().isEmpty();
+         }) &&
+         exact && (initial || seen.contains(0)) && seen.contains(1) && seen.contains(2);
+}
+
+bool verifyGifLegacy(ImageDocument& document, ImageCanvas& canvas, const QString& fixture) {
+  return openReady(document, fixture) && waitUntil([&] { return !document.animation()->failureNotice().isEmpty(); }) &&
+         document.animation()->failureNotice() == "GIF playback is unavailable" && !document.animation()->canToggle() &&
+         matchesFixture(canvas.image(), "gif");
+}
+
+bool verifyGifCancellation(ImageDocument& document, const QString& fixture, bool navigate, const bool& closed) {
+  const auto before = workerScopes();
+  int frameChanges = 0;
+  QObject observations;
+  QObject::connect(&document, &ImageDocument::frameChanged, &observations, [&] { ++frameChanges; });
+  if (!openReady(document, fixture)) {
+    return false;
+  }
+  QString activeScope;
+  if (!waitUntil([&] {
+        for (const auto& scope : workerScopes() - before) {
+          if (scopeHasStoppedWorker(scope)) {
+            activeScope = scope;
+            return true;
+          }
+        }
+        return !document.animation()->failureNotice().isEmpty();
+      }) ||
+      activeScope.isEmpty()) {
+    QTextStream(stderr) << "No GIF worker stopped during a scanline read\n";
+    return false;
+  }
+  QTextStream(stdout) << "Scanline pause observed in " << activeScope << '\n';
+  if (navigate) {
+    document.open({QUrl::fromLocalFile(QFileInfo(fixture).absolutePath() + "/sample.png")});
+  } else {
+    document.shutdown();
+  }
+  const bool passed =
+      waitUntil([&] {
+        return (!QFileInfo::exists(activeScope) ||
+                readBytes(activeScope + "/cgroup.events").split('\n').contains("populated 0")) &&
+               (navigate ? document.fileName() == "sample.png" && document.state() == ImageDocument::Ready : closed);
+      }) &&
+      frameChanges == 0;
+  QTextStream(stdout) << (passed ? "Worker scope retired and pending frame discarded" : "Cancellation check failed")
+                      << '\n';
+  return passed;
+}
+
+bool verifyGif(ImageDocument& document, QQmlApplicationEngine& engine, const QString& mode, const QString& fixture) {
+  auto* canvas = engine.rootObjects().first()->findChild<ImageCanvas*>("imageCanvas");
+  if (canvas == nullptr) {
+    return false;
+  }
+  bool closed = false;
+  QObject observations;
+  QObject::connect(&document, &ImageDocument::shutdownFinished, &observations, [&] { closed = true; });
+  bool passed = false;
+  if (mode == "--gif-pixels") {
+    passed = verifyGifPixels(document, *canvas, fixture);
+  } else if (mode == "--gif-legacy") {
+    passed = verifyGifLegacy(document, *canvas, fixture);
+  } else {
+    passed = verifyGifCancellation(document, fixture, mode == "--gif-navigate", closed);
+  }
+  if (!closed) {
+    document.shutdown();
+    passed &= waitUntil([&] { return closed; });
+  }
+  if (!passed) {
+    QTextStream(stderr) << "GIF acceptance failed: " << mode << ' ' << fixture << ' '
+                        << document.animation()->failureNotice() << '\n';
+  }
+  return passed;
+}
+
 int verifyFormats(ImageDocument& document, QQmlApplicationEngine& engine, const QString& fixtures,
                   QGuiApplication& app) {
   const QStringList extensions{"png", "jpg", "bmp", "webp", "gif", "tif"};
@@ -121,16 +274,19 @@ int main(int argc, char* argv[]) {
   QGuiApplication app(argc, argv);
   const auto args = QCoreApplication::arguments();
   const bool portable = args.size() == 2 && args.at(1) == "--portable";
-  if (!portable && args.size() != 3) {
+  const auto mode = args.value(1);
+  const bool gif = args.size() == 4 && (mode == "--gif-pixels" || mode == "--gif-legacy" || mode == "--gif-navigate" ||
+                                        mode == "--gif-shutdown");
+  if (!portable && !gif && args.size() != 3) {
     return 2;
   }
   if (!requiredDecodersAvailable()) {
     return 1;
   }
-  if (!portable && !gifFixturesReadable(args.at(1))) {
+  if (!portable && !gif && !gifFixturesReadable(args.at(1))) {
     return 1;
   }
-  const HolonightFileBrowser::ImageRuntimeOptions runtime{portable ? QString{} : args.at(2)};
+  const HolonightFileBrowser::ImageRuntimeOptions runtime{portable ? QString{} : args.last()};
   ImageDocument document(runtime);
   QQmlApplicationEngine engine;
   engine.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider(runtime));
@@ -141,6 +297,9 @@ int main(int argc, char* argv[]) {
   }
   if (portable) {
     return 0;
+  }
+  if (gif) {
+    return verifyGif(document, engine, mode, args.at(2)) ? 0 : 1;
   }
   return verifyFormats(document, engine, args.at(1), app);
 }

@@ -30,6 +30,7 @@ ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& ru
           [runtime](const QUrl& url, const std::atomic_bool& cancelled) {
             return decodeImageWithRuntime(url, cancelled, runtime);
           },
+          scanDirectory, PlaybackOptions{.source = [runtime] { return makeGifFrameSource(runtime.directory); }},
           parent) {}
 
 ImageDocument::ImageDocument(Decoder decoder, QObject* parent)
@@ -272,7 +273,7 @@ void ImageDocument::applyDecoded(const Request& request, DecodeResult result) {
   emit previewImageChanged();
   emit changed();
   if (state_ == Ready && information_.format == QLatin1String("GIF")) {
-    animation_.start(localPath(), image_.size());
+    animation_.start(localPath(), image_);
   }
 }
 

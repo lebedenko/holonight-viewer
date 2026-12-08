@@ -1,5 +1,7 @@
 # Isolated static raster decoding
 
+For the later GIF playback migration, see [Sandboxed playback](../gif-animation-playback/DESIGN.md#sandboxed-playback).
+
 Viewer's default raster metadata and first-frame decoding use `HolonightImages::Isolated`.
 This milestone isolates static raster processing, not the entire Viewer. GIF's initial
 frame is isolated; subsequent playback remains in-process. SVG validation, rendering,

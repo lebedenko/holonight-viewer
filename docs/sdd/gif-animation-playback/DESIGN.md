@@ -1,5 +1,44 @@
 # GIF Animation Playback: Design
 
+## Sandboxed playback
+
+GIF playback uses the installed Images `GifSession` API and requires a protected,
+managed Images generation with GIF session support. Viewer uses the same runtime
+selection for still decoding and animation, including `--image-runtime`. An older
+or unmanaged bundle can still display the first frame. Viewer disables playback
+controls and shows “GIF playback is unavailable” in that case.
+
+The still path paints first. On the animation thread, Viewer refreshes the runtime
+selection, captures the GIF through the session, and compares GIFLIB’s normalized
+frame zero to the displayed pixels. The canvas dimensions must match. Matching pixels
+retain the still frame’s original timing origin. Different pixels replace the frame
+in place and start its delay at handoff. The replacement uses the existing canvas
+signal and preserves zoom, pan and transforms.
+
+Viewer receives the loop declaration before requesting a look-ahead frame. An absent
+declaration plays once, zero loops indefinitely, and a positive declaration gives
+the repeats after the initial play. Viewer clamps the raw frame delays and learns
+the frame count at clean exhaustion. It closes a single-frame session and restarts
+completed multi-frame sessions over the captured bytes for replay.
+
+Navigation, refresh and shutdown signal cancellation immediately and discard stale
+queued results. The animation thread closes and destroys the session before it
+finishes. Decode failures retain the last good frame and show the damaged-frame
+notice. Infrastructure failures use the shared Images runtime messages.
+
+The installed Release probe accepts `--gif-pixels` with a GIF qualification case
+directory containing `fixture.gif` and its three expected RGBA frames. Use the
+local-palette disposal-2 case and its global-palette control with the protected
+production runtime. Pass `--gif-legacy` with `sample.gif` and the protected legacy
+runtime. Pass `--gif-navigate` and `--gif-shutdown` with `sample.gif` and the
+scanline-pause runtime. The probe takes the runtime directory as its final argument.
+Run these checks on the host with the relocated Release probe and QML modules.
+For `task test:isolated`, point `RUNTIME` at the protected production fixture so
+the host lane can exercise both still decoding and playback.
+
+The original playback design follows for historical context.
+
+
 Status: Draft for review. Inputs: `SPEC.md` (same directory) and the code at `2ba1e52`.
 Scope: `holonight-viewer` only (REQ-C-007). No other repository is modified.
 

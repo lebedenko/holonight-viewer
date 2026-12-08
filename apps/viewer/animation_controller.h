@@ -38,7 +38,6 @@ class AnimationController : public QObject {
 
  public:
   enum class Execution : std::uint8_t { Threaded, Inline };
-  explicit AnimationController(QObject* parent = nullptr);
   AnimationController(std::unique_ptr<PlaybackClock> clock, FrameSourceFactory factory, Execution execution,
                       QObject* parent = nullptr);
   ~AnimationController() override;
@@ -59,8 +58,8 @@ class AnimationController : public QObject {
   void setSuspendedByWindow(bool suspended);
 
   Q_INVOKABLE void toggle();
-  // Begins a session for a file whose frame 0 (of the given size) is already displayed.
-  void start(const QString& path, QSize firstFrameSize);
+  // Begins a session for a file whose still frame is already displayed.
+  void start(const QString& path, const QImage& displayed);
   void stop();
   void shutdown();
 
@@ -101,11 +100,13 @@ class AnimationController : public QObject {
   void step();
   void tryAdvance();
   void resetSession();
-  void fail();
+  void fail(const StreamEvent& event);
+  void cancelSession();
   void arm();
   std::unique_ptr<PlaybackClock> clock_;
   Execution execution_;
   std::shared_ptr<std::atomic<quint64>> generation_ = std::make_shared<std::atomic<quint64>>(0);
+  std::shared_ptr<std::atomic_bool> cancelled_;
   std::unique_ptr<FrameStreamer> streamer_;
   QThread thread_;
   QPointer<QObject> context_;
@@ -124,7 +125,6 @@ class AnimationController : public QObject {
   int frame_index_ = 0;
   int read_index_ = 1;  // index the next frame delivered by the source will have
   int plays_done_ = 1;
-  int current_delay_ms_ = 100;
   LoopPolicy loop_;
   qint64 start_ms_ = 0;
   qint64 prime_deadline_ = 0;

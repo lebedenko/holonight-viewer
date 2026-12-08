@@ -136,8 +136,8 @@ bool hasPerceivableNode(QAccessibleInterface* node, const QString& name) {
 }  // namespace
 
 TEST(AnimationUi, ButtonIsCentredSizedAndFadesWithTheArrows) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   QAccessible::setActive(true);
   AnimationFixture fixture;
@@ -162,8 +162,8 @@ TEST(AnimationUi, ButtonIsCentredSizedAndFadesWithTheArrows) {
 }
 
 TEST(AnimationUi, ClickTogglesAndTheNameFollowsTheAction) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   QAccessible::setActive(true);
   AnimationFixture fixture;
@@ -183,8 +183,8 @@ TEST(AnimationUi, ClickTogglesAndTheNameFollowsTheAction) {
 }
 
 TEST(AnimationUi, SpaceTogglesOnlyWhenNothingElseOwnsIt) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   AnimationFixture fixture;
   ASSERT_TRUE(fixture.load());
@@ -226,8 +226,8 @@ TEST(AnimationUi, SpaceTogglesOnlyWhenNothingElseOwnsIt) {
 }
 
 TEST(AnimationUi, StripShowsStateFrameCountAndDamageNotice) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   AnimationFixture fixture;
   ASSERT_TRUE(fixture.load());
@@ -268,8 +268,8 @@ TEST(AnimationUi, StripShowsStateFrameCountAndDamageNotice) {
 }
 
 TEST(AnimationUi, ZoomPanAndTransformsDoNotInterruptPlayback) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   AnimationFixture fixture;
   ASSERT_TRUE(fixture.load());
@@ -312,8 +312,8 @@ QtObject {
 }
 
 TEST(AnimationUi, HiddenWindowSuspendsAndFooterAndHelpAdvertiseSpace) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is missing";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   AnimationFixture fixture;
   ASSERT_TRUE(fixture.load());
@@ -334,7 +334,7 @@ TEST(AnimationUi, HiddenWindowSuspendsAndFooterAndHelpAdvertiseSpace) {
 TEST(AnimationUi, MetadataDelegatesSurviveVisibleAndHiddenFrameAdvances) {
   FakeScript script;
   script.delaysMs = {100, 100, 100};
-  script.info = {.frame_count = 3, .loop_count = -1};
+  script.loopDeclaration = 0;
   auto manual = std::make_unique<ManualPlaybackClock>();
   auto* clock = manual.get();
   ImageDocument::PlaybackOptions playback;
@@ -359,7 +359,7 @@ Item {
                     QUrl());
   std::unique_ptr<QObject> root(component.createWithInitialProperties({{"document", QVariant::fromValue(&document)}}));
   ASSERT_NE(root, nullptr) << component.errorString().toStdString();
-  document.animation()->start("fake.gif", {2, 2});
+  document.animation()->start("fake.gif", fakeImage(script, 0));
   auto* strip = root->findChild<QQuickItem*>("detailsStrip");
   ASSERT_NE(strip, nullptr);
   const auto delegates = [&] {
@@ -375,6 +375,7 @@ Item {
     collect(collect, strip);
     return items;
   };
+  clock->advance(200);  // Learn the count at the first clean exhaustion.
   for (bool shown : {true, false}) {
     strip->setProperty("shown", shown);
     const auto before = delegates();

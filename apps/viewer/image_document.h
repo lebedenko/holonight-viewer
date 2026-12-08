@@ -76,7 +76,7 @@ class ImageDocument : public QObject {
   using Decoder = ImageLoader::Decoder;
   struct PlaybackOptions {
     std::unique_ptr<PlaybackClock> clock = std::make_unique<QtPlaybackClock>();
-    FrameSourceFactory source = makeQtGifFrameSource;
+    FrameSourceFactory source = [] { return makeGifFrameSource(viewerImageRuntimeOptions().directory); };
     AnimationController::Execution execution = AnimationController::Execution::Threaded;
     qint64 retained_bytes = 512 * 1024 * 1024;
   };

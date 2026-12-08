@@ -421,25 +421,28 @@ QImage firstFrame(const QUrl& url) {
 }  // namespace
 
 TEST(Document, AnimatedGifAutoplaysAfterItsFirstFrame) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is not installed";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   ImageDocument document{viewer_test::imageRuntime};
   const auto url = writeGif("two-frames.gif", {{.delayCs = 50, .second = false}, {.delayCs = 30, .second = true}});
   const auto first = firstFrame(url);
   QSignalSpy frames(&document, &ImageDocument::frameChanged);
   QSignalSpy changes(&document, &ImageDocument::changed);
+  QElapsedTimer clock;
+  QObject::connect(&document, &ImageDocument::imageChanged, &document, [&] {
+    if (document.state() == ImageDocument::Ready && !clock.isValid()) {
+      clock.start();
+    }
+  });
   document.open({url});
   ASSERT_TRUE(settled(document));
   ASSERT_EQ(document.state(), ImageDocument::Ready);
   // Frame 0 is the ordinary static result; playback attaches afterwards.
   EXPECT_EQ(document.image(), first);
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.animation()->animated(); }));
-  QElapsedTimer clock;
-  clock.start();
-  EXPECT_EQ(document.image(), first);
   ASSERT_TRUE(QTest::qWaitFor([&] { return frames.count() == 1; }, 3000));
-  EXPECT_GE(clock.elapsed(), 350);  // frame 0 stays for (about) its whole 500 ms delay
+  EXPECT_GE(clock.elapsed(), 450);  // frame 0 stays for (about) its whole 500 ms delay
   EXPECT_NE(document.image(), first);
   EXPECT_EQ(document.state(), ImageDocument::Ready);
   // A frame swap never goes through changed(): only the state changes did.
@@ -449,8 +452,8 @@ TEST(Document, AnimatedGifAutoplaysAfterItsFirstFrame) {
 }
 
 TEST(Document, SingleFrameGifStaysStatic) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is not installed";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   ImageDocument document{viewer_test::imageRuntime};
   document.open({writeGif("one-frame.gif", {{.delayCs = 10, .second = false}})});
@@ -463,8 +466,8 @@ TEST(Document, SingleFrameGifStaysStatic) {
 }
 
 TEST(Document, RefreshAndNavigationRestartPlaybackFromFrameZero) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is not installed";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   ImageDocument document{viewer_test::imageRuntime};
   const auto url =
@@ -496,8 +499,8 @@ TEST(Document, DamagedFirstFrameIsAnErrorNotAnAnimation) {
 }
 
 TEST(Document, CopyWhilePlayingUsesTheCurrentFrameAndKeepsPlaying) {
-  if (!gif::available()) {
-    GTEST_SKIP() << "GIF handler is not installed";
+  if (!viewer_test::gifPlaybackAvailable()) {
+    GTEST_SKIP() << "A protected GIF-capable Images runtime is required";
   }
   ImageDocument document{viewer_test::imageRuntime};
   document.open({writeGif("copy.gif", {{.delayCs = 5, .second = false}, {.delayCs = 5, .second = true}}, 0)});
@@ -518,7 +521,7 @@ TEST(Document, DefaultRetainedBudgetIs512MiB) {
 TEST(Document, GifReservationSurvivesStillNeighborPrefetchAndReleasesFrameZero) {
   FakeScript script;
   script.delaysMs = {100, 100, 100};
-  script.info = {.frame_count = 3, .loop_count = -1};
+  script.loopDeclaration = 0;
   auto clock = std::make_unique<ManualPlaybackClock>();
   auto* manual = clock.get();
   const auto gifUrl = writeFixture("budget-a.gif", "fake gif");
@@ -575,7 +578,7 @@ TEST(Document, GifReservationSurvivesStillNeighborPrefetchAndReleasesFrameZero) 
 TEST(Document, GifFrameZeroIsReusedWhenItFitsTheRetainedBudget) {
   FakeScript script;
   script.delaysMs = {100, 100};
-  script.info = {.frame_count = 2, .loop_count = -1};
+  script.loopDeclaration = 0;
   const auto gifUrl = writeFixture("reuse-a.gif", "fake gif");
   const auto pngUrl = writeFixture("reuse-b.png", "fake png");
   std::atomic_int gifDecodes{0};
@@ -808,7 +811,7 @@ TEST(Document, ConstructionPreservesApplicationAllocationPolicy) {
   // Qt may cache its environment override; construction must preserve the effective value.
   const auto effectiveLimit = QImageReader::allocationLimit();
   ImageDocument document{viewer_test::imageRuntime};
-  const auto frameSource = makeQtGifFrameSource();
+  const auto frameSource = makeGifFrameSource(viewer_test::imageRuntime.directory);
   EXPECT_EQ(QImageReader::allocationLimit(), effectiveLimit);
   EXPECT_EQ(qgetenv("QT_IMAGEIO_MAXALLOC"), "64");
 }
