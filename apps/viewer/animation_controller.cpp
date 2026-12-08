@@ -185,13 +185,10 @@ void AnimationController::recompute() {
 
 void AnimationController::fail(const StreamEvent& event) {
   failed_ = true;
-  switch (event.failure) {
-    case FrameResult::Status::RuntimeFailure:
-      notice_ = HolonightFileBrowser::imageRuntimeError(event.runtime);
-      break;
-    default:
-      notice_ = tr("Playback stopped: damaged frame");
-      break;
+  if (event.failure == FrameResult::Status::RuntimeFailure) {
+    notice_ = HolonightFileBrowser::imageRuntimeError(event.runtime);
+  } else {
+    notice_ = tr("Playback stopped: damaged frame");
   }
   next_.reset();
   running_ = false;
