@@ -11,7 +11,7 @@
 #include <optional>
 
 struct FrameResult {
-  enum class Status : std::uint8_t { Ok, EndOfSequence, Damaged, Unavailable, RuntimeFailure };
+  enum class Status : std::uint8_t { Ok, EndOfSequence, Damaged, RuntimeFailure };
   Status status = Status::Damaged;
   QImage image = {};
   int delay_ms = 0;

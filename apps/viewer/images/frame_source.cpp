@@ -27,9 +27,6 @@ class GifFrameSource final : public FrameSource {
     if (!lease && !runtime_directory_.isEmpty() && QFileInfo::exists(runtime_directory_ + "/current")) {
       return {.status = FrameResult::Status::RuntimeFailure, .runtime = RuntimeStatus::Unavailable};
     }
-    if (!lease.supportsGifSessions()) {
-      return {.status = FrameResult::Status::Unavailable};
-    }
     QFile file(path);
     if (cancelled.load() || !QFileInfo(file).isFile() || !file.open(QIODevice::ReadOnly)) {
       return {};

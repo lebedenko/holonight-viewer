@@ -156,12 +156,6 @@ bool verifyGifPixels(ImageDocument& document, ImageCanvas& canvas, const QString
          exact && (initial || seen.contains(0)) && seen.contains(1) && seen.contains(2);
 }
 
-bool verifyGifLegacy(ImageDocument& document, ImageCanvas& canvas, const QString& fixture) {
-  return openReady(document, fixture) && waitUntil([&] { return !document.animation()->failureNotice().isEmpty(); }) &&
-         document.animation()->failureNotice() == "GIF playback is unavailable" && !document.animation()->canToggle() &&
-         matchesFixture(canvas.image(), "gif");
-}
-
 bool verifyGifCancellation(ImageDocument& document, const QString& fixture, bool navigate, const bool& closed) {
   const auto before = workerScopes();
   int frameChanges = 0;
@@ -213,8 +207,6 @@ bool verifyGif(ImageDocument& document, QQmlApplicationEngine& engine, const QSt
   bool passed = false;
   if (mode == "--gif-pixels") {
     passed = verifyGifPixels(document, *canvas, fixture);
-  } else if (mode == "--gif-legacy") {
-    passed = verifyGifLegacy(document, *canvas, fixture);
   } else {
     passed = verifyGifCancellation(document, fixture, mode == "--gif-navigate", closed);
   }
@@ -275,8 +267,7 @@ int main(int argc, char* argv[]) {
   const auto args = QCoreApplication::arguments();
   const bool portable = args.size() == 2 && args.at(1) == "--portable";
   const auto mode = args.value(1);
-  const bool gif = args.size() == 4 && (mode == "--gif-pixels" || mode == "--gif-legacy" || mode == "--gif-navigate" ||
-                                        mode == "--gif-shutdown");
+  const bool gif = args.size() == 4 && (mode == "--gif-pixels" || mode == "--gif-navigate" || mode == "--gif-shutdown");
   if (!portable && !gif && args.size() != 3) {
     return 2;
   }

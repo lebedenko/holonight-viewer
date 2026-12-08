@@ -25,7 +25,7 @@ inline DecodeResult pngFixture(const QUrl& url, [[maybe_unused]] const std::atom
   return result;
 }
 inline bool gifPlaybackAvailable() {
-  return HolonightImages::RuntimeOwner(imageRuntime.directory).acquire().supportsGifSessions();
+  return static_cast<bool>(HolonightImages::RuntimeOwner(imageRuntime.directory).acquire());
 }
 inline bool explicitRuntime = false;
 inline void readImageRuntime(int& argc, char** argv) {

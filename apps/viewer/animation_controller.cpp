@@ -186,9 +186,6 @@ void AnimationController::recompute() {
 void AnimationController::fail(const StreamEvent& event) {
   failed_ = true;
   switch (event.failure) {
-    case FrameResult::Status::Unavailable:
-      notice_ = tr("GIF playback is unavailable");
-      break;
     case FrameResult::Status::RuntimeFailure:
       notice_ = HolonightFileBrowser::imageRuntimeError(event.runtime);
       break;
