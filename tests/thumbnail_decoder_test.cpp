@@ -11,8 +11,10 @@
 #include <HolonightFileBrowser/preview/thumbnail_decoder.h>
 #include <HolonightFileBrowser/preview/thumbnail_size.h>
 #include <array>
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <holonight_thumbnails/cache.h>
+#include <sys/stat.h>
 
 namespace {
 const std::atomic_bool kNotCancelled{false};
@@ -390,4 +392,61 @@ TEST(ThumbnailDecoder, MixedUnsupportedSvgReferencesRemainRejected) {
                               "<image href='linked.png'/><image href='https://example.com/image.png'/></svg>");
   EXPECT_TRUE(
       decodeThumbnail({.path = svg, .box_pixels = 256}, kNotCancelled, viewer_test::imageRuntime).image.isNull());
+}
+
+TEST(ThumbnailDecoder, SvgDiskCacheRequiresTheCurrentRevision) {
+  QTemporaryDir dir;
+  CacheHome cacheHome(dir.filePath("cache"));
+  const QByteArray bytes =
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7.5 3.5'>"
+      "<rect width='7.5' height='3.5' fill='#3366cc'/></svg>";
+  const auto path = writeBytes(dir, "vector.svg", bytes);
+  QImage blue(320, 149, QImage::Format_ARGB32_Premultiplied);
+  blue.fill(Qt::blue);
+  auto cache = cacheRequest(path, blue.size(), HolonightThumbnails::Kind::Svg);
+  ASSERT_TRUE(HolonightThumbnails::store(cache, blue, kNotCancelled));
+  const auto cold = decode(path, 1.25);
+  ASSERT_FALSE(cold.image.isNull()) << qPrintable(cold.error);
+  EXPECT_EQ(cold.image.size(), blue.size());
+  EXPECT_EQ(cold.image.pixelColor(160, 80), QColor("#3366cc"));
+
+  const auto diskPath = HolonightThumbnails::cachePath(cache.uri, 512);
+  const QImage stored(diskPath);
+  cache.revision = stored.text("Files::Revision");
+  ASSERT_FALSE(cache.revision.isEmpty());
+  ASSERT_TRUE(HolonightThumbnails::store(cache, blue, kNotCancelled));
+  const auto hit = decode(path, 1.25);
+  ASSERT_FALSE(hit.image.isNull()) << qPrintable(hit.error);
+  EXPECT_EQ(hit.image.pixelColor(160, 80), QColor(Qt::blue));
+  EXPECT_EQ(hit.source_size, QSize(256, 119));
+
+  QFile damaged(diskPath);
+  ASSERT_TRUE(damaged.open(QIODevice::ReadWrite));
+  ASSERT_TRUE(damaged.resize(33));  // Keep the bounded PNG header, remove its image data.
+  damaged.close();
+  const auto repaired = decode(path, 1.25);
+  ASSERT_FALSE(repaired.image.isNull()) << qPrintable(repaired.error);
+  EXPECT_EQ(repaired.image.pixelColor(160, 80), QColor("#3366cc"));
+
+  auto replacement = bytes;
+  replacement.replace("#3366cc", "#33cc66");
+  ASSERT_EQ(replacement.size(), bytes.size());
+  const auto replacementPath = writeBytes(dir, "replacement.svg", replacement);
+  struct stat original{};
+  ASSERT_EQ(::stat(QFile::encodeName(path).constData(), &original), 0);
+  const std::array times{original.st_atim, original.st_mtim};
+  ASSERT_EQ(::utimensat(AT_FDCWD, QFile::encodeName(replacementPath).constData(), times.data(), 0), 0);
+  ASSERT_EQ(::rename(QFile::encodeName(replacementPath).constData(), QFile::encodeName(path).constData()), 0);
+  const auto changed = decode(path, 1.25);
+  ASSERT_FALSE(changed.image.isNull()) << qPrintable(changed.error);
+  EXPECT_EQ(changed.image.pixelColor(160, 80), QColor("#33cc66"));
+}
+
+TEST(ThumbnailDecoder, SvgFailsClosedWhenRuntimeIsMissing) {
+  QTemporaryDir dir;
+  const auto path = writeBytes(dir, "vector.svg", svgWithViewBox());
+  const auto result =
+      decodeThumbnail({.path = path, .box_pixels = 320}, kNotCancelled, {.directory = dir.filePath("missing")});
+  EXPECT_TRUE(result.image.isNull());
+  EXPECT_NE(result.runtime, HolonightImages::RuntimeStatus::Success);
 }

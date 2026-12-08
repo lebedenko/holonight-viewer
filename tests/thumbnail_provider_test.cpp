@@ -454,3 +454,34 @@ TEST(ThumbnailProvider, DependencySensitiveResultsAreNeverCached) {
   EXPECT_EQ(harness.decoder.calls().size(), 2);
   EXPECT_EQ(harness.provider.cache().count(), 0);
 }
+
+TEST(ThumbnailProvider, RejectsRetargetBeforeQueuedSvgDelivery) {
+  Harness harness;
+  const auto path = harness.directory.filePath("link.svg");
+  ASSERT_TRUE(QFile::link(harness.directory.filePath("a.png"), path));
+  harness.decoder.block();
+  const auto response = harness.request(path);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return harness.decoder.started() == 1; }));
+  // Change the native target while the response still holds the original request identity.
+  const bool removed = QFile::remove(path);
+  const bool linked = QFile::link(harness.directory.filePath("b.png"), path);
+  harness.decoder.release();
+  ASSERT_TRUE(removed);
+  ASSERT_TRUE(linked);
+  ASSERT_TRUE(waitFinished(*response));
+  EXPECT_EQ(response->textureFactory(), nullptr);
+  EXPECT_EQ(harness.provider.cache().count(), 0);
+}
+
+TEST(ThumbnailProvider, RejectsRetargetBeforeQueuedSvgMemoryHit) {
+  Harness harness;
+  const auto path = harness.directory.filePath("link.svg");
+  ASSERT_TRUE(QFile::link(harness.directory.filePath("a.png"), path));
+  ASSERT_TRUE(waitFinished(*harness.request(path)));
+  const auto response = harness.request(path);
+  ASSERT_TRUE(QFile::remove(path));
+  ASSERT_TRUE(QFile::link(harness.directory.filePath("b.png"), path));
+  ASSERT_TRUE(waitFinished(*response));
+  EXPECT_EQ(response->textureFactory(), nullptr);
+  EXPECT_EQ(harness.decoder.calls().size(), 1);
+}
