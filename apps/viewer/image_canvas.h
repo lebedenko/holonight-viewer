@@ -1,14 +1,19 @@
 #pragma once
+#include "image_document.h"
 #include "view_geometry.h"
 
 #include <QImage>
 #include <QQuickPaintedItem>
 #include <QSvgRenderer>
+#include <QTimer>
+#include <QTransform>
 #include <QtQml/qqmlregistration.h>
 
 class ImageCanvas : public QQuickPaintedItem {
   Q_OBJECT
   QML_ELEMENT
+  Q_PROPERTY(
+      ImageDocument* viewportDocument READ viewportDocument WRITE setViewportDocument NOTIFY viewportDocumentChanged)
   Q_PROPERTY(int orientation READ orientation WRITE setOrientation NOTIFY orientationChanged)
   Q_PROPERTY(QImage image READ image WRITE setImage NOTIFY imageChanged)
   Q_PROPERTY(QSizeF svgSize READ svgSize WRITE setSvgSize NOTIFY imageChanged)
@@ -20,6 +25,9 @@ class ImageCanvas : public QQuickPaintedItem {
   Q_PROPERTY(QRectF imageRect READ imageRect NOTIFY viewChanged)
  public:
   explicit ImageCanvas(QQuickItem* parent = nullptr);
+  ~ImageCanvas() override;
+  [[nodiscard]] ImageDocument* viewportDocument() const { return viewport_document_; }
+  void setViewportDocument(ImageDocument* document);
   [[nodiscard]] int orientation() const { return orientation_; }
   void setOrientation(int orientation);
   [[nodiscard]] QImage image() const { return image_; }
@@ -45,6 +53,7 @@ class ImageCanvas : public QQuickPaintedItem {
   static QRectF fitRect(QSize image, QSizeF canvas);
  signals:
   void firstRendered();
+  void viewportDocumentChanged();
   void mouseMoved();
   void keyboardInput();
   void imageChanged();
@@ -58,7 +67,25 @@ class ImageCanvas : public QQuickPaintedItem {
   void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
 
  private:
+  friend struct ViewportTestAccess;
   void refresh();
+  void syncViewportDocument();
+  void requestViewport(int delay = 16);
+  void launchViewport();
+  void markPainted();
+  [[nodiscard]] QTransform documentToCanvas() const;
+
+  ImageDocument* viewport_document_ = nullptr;
+  QByteArray viewport_source_;
+  QTimer viewport_timer_;
+  QThread* viewport_thread_ = nullptr;
+  std::atomic_bool viewport_cancelled_{false};
+  quint64 viewport_revision_ = 0;
+  bool viewport_pending_ = false;
+  quint64 frame_revision_ = 0;
+  quint64 painted_viewport_revision_ = 0;
+  QImage viewport_frame_;
+  QTransform frame_to_document_;
   quint64 generation_ = 0;
   quint64 painted_generation_ = 0;
   int orientation_ = 0;

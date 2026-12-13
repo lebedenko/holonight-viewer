@@ -82,6 +82,7 @@ class ImageDocument : public QObject {
   };
   explicit ImageDocument(QObject* parent = nullptr);
   explicit ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, QObject* parent = nullptr);
+  ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg, QObject* parent = nullptr);
   explicit ImageDocument(Decoder decoder, QObject* parent = nullptr);
   ImageDocument(Decoder decoder, DirectoryModel::Scanner scanner, QObject* parent = nullptr);
   ImageDocument(Decoder decoder, DirectoryModel::Scanner scanner, PlaybackOptions playback, QObject* parent = nullptr);
@@ -116,10 +117,15 @@ class ImageDocument : public QObject {
   [[nodiscard]] QImage image() const { return image_; }
   // Non-null only once a document has finished loading as SVG; the discriminator ImageCanvas paints against.
   [[nodiscard]] QSvgRenderer* svgRenderer() {
-    return state_ == Ready && information_.format == QLatin1String("SVG") ? &svg_renderer_ : nullptr;
+    return state_ == Ready && !svg_isolated_ && information_.format == QLatin1String("SVG") ? &svg_renderer_ : nullptr;
   }
   // Always a raster QImage: the decoded image for raster formats, or the worker-prepared bounded preview for SVG.
   [[nodiscard]] QImage previewImage() const { return image_.isNull() ? svg_preview_ : image_; }
+  [[nodiscard]] QByteArray isolatedSvg() const {
+    return state_ == Ready && svg_isolated_ && !stopping_ ? svg_data_ : QByteArray{};
+  }
+  [[nodiscard]] QString imageRuntimeDirectory() const { return image_runtime_directory_; }
+  void failIsolatedSvg(const QString& error);
   [[nodiscard]] QSizeF svgSize() const { return svg_size_; }
   [[nodiscard]] int position() const { return selected_index_ + 1; }
   [[nodiscard]] int count() const { return directory_.rowCount(); }
@@ -151,6 +157,7 @@ class ImageDocument : public QObject {
   // A new animation frame is now image(); changed() is not emitted.
   void frameChanged();
   void orientationChanged();
+  void shutdownStarted();
   void shutdownFinished();
 
  private:
@@ -188,5 +195,7 @@ class ImageDocument : public QObject {
   QByteArray svg_data_;
   QSizeF svg_size_;
   bool svg_local_images_ = false;
+  bool svg_isolated_ = false;
+  QString image_runtime_directory_;
   QSvgRenderer svg_renderer_;
 };

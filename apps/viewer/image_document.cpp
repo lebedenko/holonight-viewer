@@ -26,12 +26,18 @@ QUrl commandLineUrl(const QString& argument) {
 
 ImageDocument::ImageDocument(QObject* parent) : ImageDocument(decodeImage, parent) {}
 ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, QObject* parent)
+    : ImageDocument(runtime, false, parent) {}
+
+ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg,
+                             QObject* parent)
     : ImageDocument(
-          [runtime](const QUrl& url, const std::atomic_bool& cancelled) {
-            return decodeImageWithRuntime(url, cancelled, runtime);
+          [runtime, isolatedSvg](const QUrl& url, const std::atomic_bool& cancelled) {
+            return decodeImageWithRuntime(url, cancelled, runtime, isolatedSvg);
           },
           scanDirectory, PlaybackOptions{.source = [runtime] { return makeGifFrameSource(runtime.directory); }},
-          parent) {}
+          parent) {
+  image_runtime_directory_ = runtime.directory;
+}
 
 ImageDocument::ImageDocument(Decoder decoder, QObject* parent)
     : ImageDocument(std::move(decoder), scanDirectory, parent) {}
@@ -209,7 +215,7 @@ bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult&
   bool valid = request.request_id == request_id_ && result.runtime == HolonightImages::RuntimeStatus::Success &&
                result.error.isEmpty() && (!result.outcome || *result.outcome == HolonightImages::Outcome::Success) &&
                (!result.image.isNull() || !result.svg_data.isEmpty());
-  if (valid && !result.svg_data.isEmpty()) {
+  if (valid && !result.svg_isolated && !result.svg_data.isEmpty()) {
     QSvgRenderer validation;
     validation.setOptions(QtSvg::DisableAnimations);
     valid = result.svg_local_images ? validation.load(request.url.toLocalFile()) : validation.load(result.svg_data);
@@ -249,13 +255,14 @@ void ImageDocument::applyDecoded(const Request& request, DecodeResult result) {
   svg_data_ = std::move(result.svg_data);
   svg_size_ = result.svg_size;
   svg_local_images_ = result.svg_local_images;
+  svg_isolated_ = result.svg_isolated;
   svg_renderer_.setOptions(QtSvg::DisableAnimations);
   if (result.runtime != HolonightImages::RuntimeStatus::Success) {
     error_ = HolonightFileBrowser::imageRuntimeError(result.runtime);
   } else {
     error_ = result.outcome ? rasterError(*result.outcome) : std::move(result.error);
   }
-  if (error_.isEmpty() && information_.format == QLatin1String("SVG") &&
+  if (error_.isEmpty() && !svg_isolated_ && information_.format == QLatin1String("SVG") &&
       !(svg_local_images_ ? svg_renderer_.load(request.url.toLocalFile()) : svg_renderer_.load(svg_data_))) {
     svg_data_.clear();
     svg_size_ = {};
@@ -319,12 +326,27 @@ void ImageDocument::participantFinished(ShutdownParticipant participant) {
   }
 }
 
+void ImageDocument::failIsolatedSvg(const QString& error) {
+  if (isolatedSvg().isEmpty()) {
+    return;
+  }
+  error_ = error;
+  state_ = Error;
+  svg_data_.clear();
+  svg_preview_ = {};
+  svg_size_ = {};
+  emit openingFailed(file_name_, error_);
+  emit previewImageChanged();
+  emit changed();
+}
+
 void ImageDocument::shutdown() {
   if (stopping_) {
     return;
   }
   stopping_ = true;
   ++request_id_;
+  emit shutdownStarted();
   pending_shutdown_ = {
       ShutdownParticipant::Loader,
       ShutdownParticipant::Directory,

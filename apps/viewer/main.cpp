@@ -30,6 +30,8 @@ int main(int argc, char* argv[]) {
                                QStringLiteral("[file]"));
   parser.addOption({QStringLiteral("image-runtime"), QStringLiteral("Explicit isolated image runtime directory"),
                     QStringLiteral("directory")});
+  parser.addOption({QStringLiteral("experimental-isolated-svg"),
+                    QStringLiteral("Render self-contained SVG viewports in the isolated image runtime")});
   parser.process(app);
   const auto arguments = parser.positionalArguments();
   const auto url = arguments.isEmpty() ? QUrl{} : commandLineUrl(arguments.first());
@@ -43,7 +45,7 @@ int main(int argc, char* argv[]) {
   const auto runtime = parser.isSet("image-runtime")
                            ? HolonightFileBrowser::ImageRuntimeOptions{parser.value("image-runtime")}
                            : viewerImageRuntimeOptions();
-  ImageDocument document(runtime);
+  ImageDocument document(runtime, parser.isSet("experimental-isolated-svg"));
   QObject::connect(&app, &QGuiApplication::lastWindowClosed, &document, &ImageDocument::shutdown);
   QObject::connect(&document, &ImageDocument::shutdownFinished, &app, &QCoreApplication::quit);
   QObject::connect(&document, &ImageDocument::openingFailed, &app, [](const QString& fileName, const QString& error) {

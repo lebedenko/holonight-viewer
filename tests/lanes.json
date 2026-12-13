@@ -405,6 +405,7 @@
     "MenuLayout.SeparatorsRenderAsPhysicalHairlines"
   ],
   "performance": [
+    "IsolatedViewport.RealWindowAcceptance",
     "ReleasePerformance.AnimatedGifFrameSwap",
     "ReleasePerformance.AnimatedGifScanNeverBlocksTheGui",
     "ReleasePerformance.LargeWorkflow",
@@ -414,6 +415,7 @@
   ],
   "manual": [
     "FooterKeyHints.VisualCapture",
+    "IsolatedViewport.CurrentAndOlderRuntime",
     "Workflow.ClipboardSeparateProcess"
   ]
 }

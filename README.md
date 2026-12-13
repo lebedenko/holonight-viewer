@@ -77,6 +77,13 @@ opens when present; a missing `frame:1.png` is rejected as a URL, while
 `./frame:1.png` reports the normal missing-file error. `--help` and `--version` are
 supported.
 
+Use `--experimental-isolated-svg` to render self-contained static SVGs with
+the isolated viewport renderer for that invocation. Pass `--image-runtime
+DIRECTORY` to select a staged bundle with SVG viewport support. Local linked
+images continue to use filename-relative rendering. The experiment applies to
+the image canvas and its information preview. Clipboard rendering and the grid
+use their existing paths. See the [viewport design](docs/sdd/isolated-svg-viewport/DESIGN.md).
+
 See [DEVELOPMENT.md](DEVELOPMENT.md) for current native and container commands.
 
 Missing, corrupt and unreadable images produce a recoverable error in the window,
@@ -322,11 +329,11 @@ accepted; additional host Qt plugins do not extend this list. Untagged pixels an
 Qt's named color spaces are supported. Other valid color profiles are rejected without
 conversion or profile removal. A missing or invalid runtime fails the request without
 in-process fallback. GIF playback also uses Images isolation when a protected
-GIF-capable runtime is available. Viewer renders SVG in its own process. See the
+GIF-capable runtime is available. By default, Viewer renders SVG in its own process. See the
 [still decoding contract](docs/sdd/isolated-static-raster/DESIGN.md) and
 [GIF playback design](docs/sdd/gif-animation-playback/DESIGN.md#sandboxed-playback).
 
-SVG renders as true vector graphics, staying crisp at any zoom level instead of being
+The default SVG path renders as true vector graphics, staying crisp at any zoom level instead of being
 decoded to a fixed-resolution raster; it is not subject to the pixel/decoded-image
 limits below or the decode cache, and it carries no EXIF. SVG files are capped at
 10 MiB, checked against both reported size and actual bytes by HoloNight Images. Self-contained SVGs
@@ -534,7 +541,7 @@ Performance acceptance requires explicit user review of the measured tradeoffs.
   frames with one frame of look-ahead. The canvas swaps frames in place, preserving
   zoom, pan and fit. Replay uses the captured GIF bytes, and Viewer learns the
   frame count when decoding reaches the end.
-- **SVG:** rendered directly as vector geometry every frame, never rasterized to a
+- **SVG by default:** rendered directly as vector geometry every frame, never rasterized to a
   cached `QImage`, so it never enters the decode cache and stays crisp through an
   interactive zoom. The Image Information thumbnail still rasterizes it (bounded, on
   demand) since vector fidelity does not matter at that scale.

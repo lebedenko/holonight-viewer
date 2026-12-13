@@ -62,6 +62,7 @@ Item {
         anchors.fill: parent
         visible: !root.gridMode
         image: root.document.image
+        viewportDocument: root.document
         svgRenderer: root.document.svgRenderer
         svgSize: root.document.svgSize
         orientation: root.document.orientation

@@ -19,6 +19,7 @@ struct DecodeResult {
   QSizeF svg_size = {};
   bool svg_local_images = false;
   QImage svg_preview = {};
+  bool svg_isolated = false;
   HolonightImages::RuntimeStatus runtime = HolonightImages::RuntimeStatus::Success;
 };
 
@@ -26,7 +27,7 @@ DecodeResult decodeImage(const QUrl& url, const std::atomic_bool& cancelled);
 QString rasterError(HolonightImages::Outcome outcome);
 
 DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& cancelled,
-                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime);
+                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg = false);
 
 // Private adapter seam: synchronous operations retain caller ownership of the device.
 struct RasterOperations {
@@ -36,5 +37,6 @@ struct RasterOperations {
       decode;
 };
 DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& cancelled,
-                                       const RasterOperations& operations);
+                                       const RasterOperations& operations,
+                                       const HolonightImages::IsolatedClient* svgClient = nullptr);
 HolonightFileBrowser::ImageRuntimeOptions viewerImageRuntimeOptions();
