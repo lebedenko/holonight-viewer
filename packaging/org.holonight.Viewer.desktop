@@ -7,4 +7,4 @@ Icon=org.holonight.Viewer
 Terminal=false
 Categories=Graphics;Viewer;
 StartupNotify=true
-MimeType=image/png;image/jpeg;image/bmp;image/webp;image/tiff;image/svg+xml;image/gif;
+MimeType=image/png;image/jpeg;image/bmp;image/webp;image/tiff;image/svg+xml;image/gif;image/avif;image/heif;image/heic;

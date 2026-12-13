@@ -18,6 +18,7 @@
   <provides>
     <binary>hn-viewer</binary>
     <mediatype>image/png</mediatype><mediatype>image/jpeg</mediatype>
+    <mediatype>image/avif</mediatype><mediatype>image/heif</mediatype><mediatype>image/heic</mediatype>
     <mediatype>image/bmp</mediatype><mediatype>image/webp</mediatype>
     <mediatype>image/tiff</mediatype><mediatype>image/svg+xml</mediatype>
     <mediatype>image/gif</mediatype>

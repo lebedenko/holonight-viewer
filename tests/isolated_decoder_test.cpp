@@ -164,7 +164,8 @@ TEST(IsolatedDecoder, MissingOrInvalidBundleRejectsAHostReadablePng) {
 }
 
 TEST(IsolatedDecoder, FormatPolicyDoesNotAdvertiseHostOnlyPlugins) {
-  EXPECT_EQ(viewerImageSuffixes(), (QStringList{"png", "jpeg", "jpg", "jpe", "bmp", "tiff", "tif", "webp", "gif"}));
+  EXPECT_EQ(viewerImageSuffixes(), (QStringList{"png", "jpeg", "jpg", "jpe", "bmp", "tiff", "tif", "webp", "gif",
+                                                "avif", "heif", "heic", "hif"}));
 }
 
 TEST(IsolatedHost, NamedAndUntaggedColorsAndAlpha) {

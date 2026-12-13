@@ -19,6 +19,7 @@ opened read-only and never changed.
 - Open local images through the portal, file drops or `hn-viewer`.
 - Browse folders in natural order or use a thumbnail grid.
 - Inspect PNG, JPEG, BMP, WebP, TIFF and crisp vector SVG.
+- Open AVIF, HEIF, HEIC and HIF SDR stills from the sandboxed Images runtime.
 - Play and pause animated GIFs.
 - Zoom, pan, rotate and flip without changing originals.
 - Inspect image information and copy images or paths.
@@ -41,7 +42,8 @@ target exports its own headers and keeps implementation dependencies private.
 - **Checks:** clang-format, clang-tidy (run-clang-tidy), REUSE, desktop-file-utils,
   GIO, AppStream (`appstreamcli`) and Python 3.
 - **Codecs:** Qt Base's PNG/BMP support and JPEG/GIF plugins, plus Qt Image
-  Formats' WebP and TIFF plugins (Arch: `qt6-base qt6-imageformats`), plus Qt's own `Qt6::Svg`
+  Formats' WebP and TIFF plugins and KDE's AVIF and HEIF Qt plugins
+  (Arch: `qt6-base qt6-imageformats kimageformats`), plus Qt's own `Qt6::Svg`
   module for vector SVG rendering (not a `QImageReader` plugin). See
   [Supported formats](#supported-formats-and-limits).
 
@@ -324,10 +326,12 @@ codecs, including the Qt GIF and TIFF plugins, fail qualification, not ordinary
 startup.
 
 Raster metadata and first-frame decoding require the installed isolated Images runtime.
-Only PNG, JPEG (`jpeg`, `jpg`, `jpe`), BMP, TIFF (`tiff`, `tif`), WebP and GIF are
-accepted; additional host Qt plugins do not extend this list. Untagged pixels and
-Qt's named color spaces are supported. Other valid color profiles are rejected without
-conversion or profile removal. A missing or invalid runtime fails the request without
+The isolated runtime accepts PNG, JPEG (`jpeg`, `jpg`, `jpe`), BMP, TIFF
+(`tiff`, `tif`), WebP, GIF, AVIF, and HEIF (`heif`, `heic`, `hif`).
+AVIF and HEIF show the primary still and support 8-bit and 10-bit SDR sRGB
+and Display P3. The runtime converts those pixels to sRGB and rejects HDR.
+For the other raster formats, the runtime accepts untagged pixels and Qt's
+named color spaces. A missing or invalid runtime fails the request without
 in-process fallback. GIF playback also uses Images isolation when a protected
 GIF-capable runtime is available. By default, Viewer renders SVG in its own process. See the
 [still decoding contract](docs/sdd/isolated-static-raster/DESIGN.md) and
