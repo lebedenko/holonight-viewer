@@ -13,7 +13,7 @@
 namespace {
 // Worker-owned validation; persistent GUI renderers stay in ImageDocument.
 DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInformation facts,
-                       const HolonightImages::IsolatedClient* client) {
+                       SvgRuntimeSelection* svgRuntime) {
   const auto source = HolonightImages::loadSvg(file, kSvgFileLimitBytes, cancelled);
   DecodeResult result;
   result.information = std::move(facts);
@@ -26,8 +26,15 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
     return result;
   }
   const QSize previewBound(256, 256);
-  if (client != nullptr) {
+  if (svgRuntime != nullptr) {
     using namespace HolonightImages;
+    QString diagnostic;
+    const auto client = svgRuntime->client(diagnostic);
+    if (!client) {
+      result.runtime = RuntimeStatus::Unavailable;
+      result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
+      return result;
+    }
     QBuffer captured;
     captured.setData(source.bytes);
     captured.open(QIODevice::ReadOnly);
@@ -121,7 +128,8 @@ DecodeResult decodeImage(const QUrl& url, const std::atomic_bool& cancelled) {
 }
 
 DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& cancelled,
-                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg) {
+                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime,
+                                    SvgRuntimeSelection* svgRuntime) {
   const HolonightImages::IsolatedClient client(runtime.directory);
   return decodeImageWithOperations(url, cancelled,
                                    {
@@ -134,12 +142,11 @@ DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& can
                                              return client.decode(file, {.limits = kRasterLimits, .bound = {}}, cancel);
                                            },
                                    },
-                                   isolatedSvg ? &client : nullptr);
+                                   svgRuntime);
 }
 
 DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& cancelled,
-                                       const RasterOperations& operations,
-                                       const HolonightImages::IsolatedClient* svgClient) {
+                                       const RasterOperations& operations, SvgRuntimeSelection* svgRuntime) {
   if (cancelled.load()) {
     return {};
   }
@@ -179,7 +186,7 @@ DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& 
   // same signal REQ-F-001..003 already use for format registration and directory scanning. It skips EXIF entirely
   // (XML has none) and the raster kFileLimitBytes/kImageLimitBytes checks, which do not apply to it.
   if (info.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0) {
-    return decodeSvg(file, cancelled, facts, svgClient);
+    return decodeSvg(file, cancelled, facts, svgRuntime);
   }
   if (file.size() > kFileLimitBytes) {
     return {

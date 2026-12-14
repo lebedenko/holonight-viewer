@@ -30,13 +30,18 @@ ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& ru
 
 ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg,
                              QObject* parent)
+    : ImageDocument(runtime, isolatedSvg ? std::make_shared<SvgRuntimeSelection>(runtime.directory) : nullptr, parent) {
+}
+
+ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime,
+                             std::shared_ptr<SvgRuntimeSelection> svgRuntime, QObject* parent)
     : ImageDocument(
-          [runtime, isolatedSvg](const QUrl& url, const std::atomic_bool& cancelled) {
-            return decodeImageWithRuntime(url, cancelled, runtime, isolatedSvg);
+          [runtime, svgRuntime](const QUrl& url, const std::atomic_bool& cancelled) {
+            return decodeImageWithRuntime(url, cancelled, runtime, svgRuntime.get());
           },
           scanDirectory, PlaybackOptions{.source = [runtime] { return makeGifFrameSource(runtime.directory); }},
           parent) {
-  image_runtime_directory_ = runtime.directory;
+  svg_runtime_ = std::move(svgRuntime);
 }
 
 ImageDocument::ImageDocument(Decoder decoder, QObject* parent)

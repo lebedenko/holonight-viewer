@@ -124,7 +124,6 @@ class ImageDocument : public QObject {
   [[nodiscard]] QByteArray isolatedSvg() const {
     return state_ == Ready && svg_isolated_ && !stopping_ ? svg_data_ : QByteArray{};
   }
-  [[nodiscard]] QString imageRuntimeDirectory() const { return image_runtime_directory_; }
   void failIsolatedSvg(const QString& error);
   [[nodiscard]] QSizeF svgSize() const { return svg_size_; }
   [[nodiscard]] int position() const { return selected_index_ + 1; }
@@ -162,6 +161,9 @@ class ImageDocument : public QObject {
 
  private:
   friend struct ImageDocumentTestAccess;
+  friend class ImageCanvas;
+  ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime,
+                std::shared_ptr<SvgRuntimeSelection> svgRuntime, QObject* parent);
   using Request = ImageLoader::Request;
   bool commitPastedPath(const Request& request, const DecodeResult& result);
   void complete(const Request& request, DecodeResult result);
@@ -196,6 +198,6 @@ class ImageDocument : public QObject {
   QSizeF svg_size_;
   bool svg_local_images_ = false;
   bool svg_isolated_ = false;
-  QString image_runtime_directory_;
+  std::shared_ptr<SvgRuntimeSelection> svg_runtime_;
   QSvgRenderer svg_renderer_;
 };

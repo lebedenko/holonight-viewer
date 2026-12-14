@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image_information.h"
+#include "svg_runtime_selection.h"
 
 #include <QImage>
 #include <QUrl>
@@ -27,7 +28,8 @@ DecodeResult decodeImage(const QUrl& url, const std::atomic_bool& cancelled);
 QString rasterError(HolonightImages::Outcome outcome);
 
 DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& cancelled,
-                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg = false);
+                                    const HolonightFileBrowser::ImageRuntimeOptions& runtime,
+                                    SvgRuntimeSelection* svgRuntime = nullptr);
 
 // Private adapter seam: synchronous operations retain caller ownership of the device.
 struct RasterOperations {
@@ -37,6 +39,5 @@ struct RasterOperations {
       decode;
 };
 DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& cancelled,
-                                       const RasterOperations& operations,
-                                       const HolonightImages::IsolatedClient* svgClient = nullptr);
+                                       const RasterOperations& operations, SvgRuntimeSelection* svgRuntime = nullptr);
 HolonightFileBrowser::ImageRuntimeOptions viewerImageRuntimeOptions();

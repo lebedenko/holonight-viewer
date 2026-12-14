@@ -93,6 +93,7 @@
     "ImageLoader.ReplacesPendingWorkAndDeliversOnGuiThreadAfterClearingBusy",
     "ImageLoader.RuntimeFailuresNeverPopulateForegroundOrPrefetchCache",
     "ImageLoader.ShutdownDrainsBlockedDecoderAndDropsPendingWork",
+    "IsolatedViewport.RefreshesProtectedGenerationBetweenRequests",
     "IsolatedDecoder.CancellationBetweenOperationsDoesNotDecode",
     "IsolatedDecoder.FormatPolicyDoesNotAdvertiseHostOnlyPlugins",
     "IsolatedDecoder.InfrastructureFailuresNeverBecomeProviderOutcomesOrFallback",

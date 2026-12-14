@@ -102,13 +102,19 @@ void ImageCanvas::launchViewport() {
   const auto generation = generation_;
   auto reply = std::make_shared<HolonightImages::IsolatedResult<HolonightImages::SvgRenderResult>>();
   viewport_cancelled_.store(false);
-  viewport_thread_ = QThread::create([source = viewport_source_, runtime = viewport_document_->imageRuntimeDirectory(),
-                                      viewport, transform, reply, cancel = &viewport_cancelled_] {
+  viewport_thread_ = QThread::create([source = viewport_source_, runtime = viewport_document_->svg_runtime_, viewport,
+                                      transform, reply, cancel = &viewport_cancelled_] {
     QBuffer bytes;
     bytes.setData(source);
     bytes.open(QIODevice::ReadOnly);
-    *reply =
-        HolonightImages::IsolatedClient(runtime).rasterizeSvgViewport(bytes, {.bound = viewport}, transform, *cancel);
+    QString diagnostic;
+    const auto client = runtime->client(diagnostic);
+    if (!client) {
+      reply->runtime = HolonightImages::RuntimeStatus::Unavailable;
+      reply->diagnostic = std::move(diagnostic);
+      return;
+    }
+    *reply = client->rasterizeSvgViewport(bytes, {.bound = viewport}, transform, *cancel);
     if (reply->runtime == HolonightImages::RuntimeStatus::CleanupFailure) {
       viewport_cleanup_failed.store(true);
     }

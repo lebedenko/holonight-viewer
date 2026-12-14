@@ -3,6 +3,8 @@ add_library(viewer-images STATIC
   image_loader.cpp
   image_decoder.h
   image_decoder.cpp
+  svg_runtime_selection.h
+  svg_runtime_selection.cpp
   decoded_image_cache.h
   decoded_image_cache.cpp
   image_information.h
