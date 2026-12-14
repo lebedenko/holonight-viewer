@@ -24,15 +24,30 @@ validation on that request. A failed validation surfaces the usual runtime
 error and leaves the next request free to retry. Each request uses one sandbox
 worker and holds its own generation lease through verified cleanup. Standalone
 bundles continue to be verified for each request and are eligible when both
-managed layout markers are absent. An idle Viewer can hold its previous
-generation until the next isolated SVG request or close. The installer's lease
-check governs when that generation can be pruned.
+managed layout markers are absent. An idle Viewer can hold a retired generation
+until its next isolated SVG request or until the document is destroyed. The
+installer can prune the generation once its last lease is released.
 
-The protected-generation regression uses disposable root-owned fixtures under
-`/run`. Set `VIEWER_SVG_GENERATION_TEST_BUNDLE` to an absolute path to a
-standalone native Images bundle, configure `sudo -A`, and run
-`viewer-smoke --gtest_filter=IsolatedViewport.RefreshesProtectedGenerationBetweenRequests`
-as the desktop user.
+The protected-generation regression is in the manual lane and is a required
+local acceptance step. Run it as the desktop user with access to the systemd
+user session, with `sudo -A` configured for the disposable root-owned fixture
+under `/run`. Set `bundle` to the absolute path of a staged, standalone,
+host-native Images runtime and `viewer_smoke` to the native build's
+`tests/viewer-smoke` executable.
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QSG_RENDER_LOOP=basic \
+  VIEWER_SVG_GENERATION_TEST_BUNDLE="$bundle" "$viewer_smoke" \
+  --image-runtime "$bundle" \
+  --gtest_filter=IsolatedViewport.RefreshesProtectedGenerationBetweenRequests
+```
+
+Require one passing test with zero skips. The local run passed the in-flight
+generation switch and the switch and rollback in one Viewer window. Settled
+pixels matched the reference. An unavailable selection showed the runtime
+error without publishing a new viewport frame, and reopening the SVG after
+restoring the generation recovered with the same selector. Closing the window
+and destroying the document released the lease and left no new worker scopes.
 
 The window acceptance test times file open, zoom and pan through a frame swap
 carrying settled pixels and records the first open separately. It checks pixel parity at fit, panned 32×, rotation and

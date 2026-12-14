@@ -7,10 +7,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -26,6 +28,7 @@ struct ViewportTestAccess {
     return !canvas.viewport_frame_.isNull() && canvas.painted_viewport_revision_ == canvas.viewport_revision_;
   }
   static quint64 revision(const ImageCanvas& canvas) { return canvas.viewport_revision_; }
+  static quint64 renderedRevision(const ImageCanvas& canvas) { return canvas.frame_revision_; }
   static bool busy(const ImageCanvas& canvas) { return canvas.viewport_thread_ != nullptr; }
   static bool pending(const ImageCanvas& canvas) { return canvas.viewport_pending_; }
   static QImage frame(const ImageCanvas& canvas) { return canvas.viewport_frame_; }
@@ -247,9 +250,9 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
 TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   using namespace HolonightImages;
   const auto bundle = qEnvironmentVariable("VIEWER_SVG_GENERATION_TEST_BUNDLE");
-  if (bundle.isEmpty()) {
-    GTEST_SKIP() << "Set VIEWER_SVG_GENERATION_TEST_BUNDLE to a standalone native bundle and configure sudo -A.";
-  }
+  ASSERT_FALSE(bundle.isEmpty())
+      << "Set VIEWER_SVG_GENERATION_TEST_BUNDLE to a standalone native bundle and configure sudo -A.";
+  ASSERT_EQ(qgetenv("QSG_RENDER_LOOP"), "basic");
 
   struct Fixture {
     QProcess process;
@@ -296,56 +299,170 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
     return held;
   };
 
-  SvgRuntimeSelection selection(managed);
-  QString diagnostic;
-  auto active = selection.client(diagnostic);
-  ASSERT_TRUE(active) << qPrintable(diagnostic);
-  EXPECT_TRUE(leased(first));
-  EXPECT_FALSE(leased(second));
-  auto unchanged = selection.client(diagnostic);
-  ASSERT_TRUE(unchanged);
-  // A second validation would open another directory descriptor for the same generation.
-  const QDir descriptors("/proc/self/fd");
-  int firstDescriptors = 0;
-  for (const auto& fd : descriptors.entryList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
-    firstDescriptors += QFile::symLinkTarget(descriptors.filePath(fd)) == first ? 1 : 0;
-  }
-  EXPECT_EQ(firstDescriptors, 1);
-  unchanged.reset();
+  const auto workerScopes = [] {
+    QProcess process;
+    process.start("systemctl",
+                  {"--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", "holonight-image*.scope"});
+    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+      ADD_FAILURE() << "Cannot list Images worker scopes: " << process.readAllStandardError().constData();
+    }
+    QSet<QByteArray> scopes;
+    for (const auto& line : process.readAllStandardOutput().split('\n')) {
+      if (!line.trimmed().isEmpty()) {
+        scopes.insert(line.trimmed().split(' ').first());
+      }
+    }
+    return scopes;
+  };
+  const auto scopesBefore = workerScopes();
 
-  QBuffer source;
-  source.setData(SvgViewportFixtures::fixtures()[0].bytes);
-  ASSERT_TRUE(source.open(QIODevice::ReadOnly));
-  bool switched = false;
-  const auto result = active->svgSourceTransaction(source, 1024 * 1024, 1024 * 1024, std::atomic_bool{false},
-                                                   [&](const SvgInspection&) -> std::optional<QSize> {
-                                                     switched = fixture.command("second");
-                                                     EXPECT_TRUE(switched);
-                                                     const auto next = selection.client(diagnostic);
-                                                     EXPECT_TRUE(next) << qPrintable(diagnostic);
-                                                     EXPECT_TRUE(leased(first));
-                                                     EXPECT_TRUE(leased(second));
-                                                     return QSize(32, 32);
-                                                   });
-  ASSERT_TRUE(switched);
-  ASSERT_EQ(result.runtime, RuntimeStatus::Success) << qPrintable(result.diagnostic);
-  ASSERT_FALSE(result.result->image.isNull());
-  active.reset();
-  EXPECT_FALSE(leased(first));
+  {
+    SvgRuntimeSelection selection(managed);
+    QString diagnostic;
+    auto active = selection.client(diagnostic);
+    ASSERT_TRUE(active) << qPrintable(diagnostic);
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
+    auto unchanged = selection.client(diagnostic);
+    ASSERT_TRUE(unchanged);
+    // A second validation would open another directory descriptor for the same generation.
+    const QDir descriptors("/proc/self/fd");
+    int firstDescriptors = 0;
+    for (const auto& fd : descriptors.entryList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+      firstDescriptors += QFile::symLinkTarget(descriptors.filePath(fd)) == first ? 1 : 0;
+    }
+    EXPECT_EQ(firstDescriptors, 1);
+    unchanged.reset();
+
+    QBuffer source;
+    source.setData(SvgViewportFixtures::fixtures()[0].bytes);
+    ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+    bool switched = false;
+    const auto result = active->svgSourceTransaction(source, 1024 * 1024, 1024 * 1024, std::atomic_bool{false},
+                                                     [&](const SvgInspection&) -> std::optional<QSize> {
+                                                       switched = fixture.command("second");
+                                                       EXPECT_TRUE(switched);
+                                                       const auto next = selection.client(diagnostic);
+                                                       EXPECT_TRUE(next) << qPrintable(diagnostic);
+                                                       EXPECT_TRUE(leased(first));
+                                                       EXPECT_TRUE(leased(second));
+                                                       return QSize(32, 32);
+                                                     });
+    ASSERT_TRUE(switched);
+    ASSERT_EQ(result.runtime, RuntimeStatus::Success) << qPrintable(result.diagnostic);
+    ASSERT_FALSE(result.result->image.isNull());
+    active.reset();
+    EXPECT_FALSE(leased(first));
+
+    ASSERT_TRUE(fixture.command("first"));
+    ASSERT_TRUE(selection.client(diagnostic)) << qPrintable(diagnostic);
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
+
+    ASSERT_TRUE(fixture.command("hide-second"));
+    ASSERT_TRUE(fixture.command("second"));
+    EXPECT_FALSE(selection.client(diagnostic));
+    EXPECT_FALSE(diagnostic.isEmpty());
+    EXPECT_FALSE(leased(first));
+
+    // Repair the generation without replacing the selector. The next request must retry validation.
+    ASSERT_TRUE(fixture.command("restore-second"));
+    ASSERT_TRUE(selection.client(diagnostic)) << qPrintable(diagnostic);
+    EXPECT_TRUE(leased(second));
+  }
+  EXPECT_FALSE(leased(second));
 
   ASSERT_TRUE(fixture.command("first"));
-  ASSERT_TRUE(selection.client(diagnostic)) << qPrintable(diagnostic);
-  EXPECT_TRUE(leased(first));
-  EXPECT_FALSE(leased(second));
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  const auto bytes = SvgViewportFixtures::fixtures()[0].bytes;
+  const auto url = writeSvg(directory.filePath("image.svg"), bytes);
+  ASSERT_TRUE(url.isLocalFile());
+  QSvgRenderer direct;
+  direct.setOptions(QtSvg::DisableAnimations);
+  ASSERT_TRUE(direct.load(bytes));
 
-  ASSERT_TRUE(fixture.command("hide-second"));
-  ASSERT_TRUE(fixture.command("second"));
-  EXPECT_FALSE(selection.client(diagnostic));
-  EXPECT_FALSE(diagnostic.isEmpty());
+  {
+    ImageDocument document({managed}, true);
+    QObject::connect(qGuiApp, &QGuiApplication::lastWindowClosed, &document, &ImageDocument::shutdown);
+    quint64 swappedRevision = 0;
+    QQmlApplicationEngine engine;
+    engine.setInitialProperties({{QStringLiteral("document"), QVariant::fromValue(&document)}});
+    engine.loadFromModule("HolonightViewer", "Main");
+    ASSERT_EQ(engine.rootObjects().size(), 1);
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    ASSERT_NE(window, nullptr);
+    auto* canvas = window->findChild<ImageCanvas*>("imageCanvas");
+    ASSERT_NE(canvas, nullptr);
+    auto* feedback = window->findChild<QQuickItem*>("documentFeedback");
+    ASSERT_NE(feedback, nullptr);
+    window->resize(800, 560);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(window));
+
+    QObject::connect(window, &QQuickWindow::frameSwapped, window, [&] {
+      if (ViewportTestAccess::currentFramePainted(*canvas)) {
+        swappedRevision = ViewportTestAccess::revision(*canvas);
+      }
+    });
+    const auto checkFrame = [&](const auto& trigger, const char* state) {
+      SCOPED_TRACE(state);
+      const auto before = ViewportTestAccess::revision(*canvas);
+      trigger();
+      const auto settled = [&] {
+        return document.state() == ImageDocument::Ready && swappedRevision > before &&
+               swappedRevision == ViewportTestAccess::revision(*canvas) &&
+               ViewportTestAccess::currentFramePainted(*canvas) && !ViewportTestAccess::busy(*canvas) &&
+               !ViewportTestAccess::pending(*canvas);
+      };
+      if (!QTest::qWaitFor([&] { return settled() || document.state() == ImageDocument::Error; }, 5000) || !settled()) {
+        ADD_FAILURE() << "No settled frame: " << qPrintable(document.error());
+        return false;
+      }
+      comparePixels(*canvas, direct, document.svgSize(), canvas->displayPixelRatio(), state);
+      return true;
+    };
+    const auto open = [&] { document.open({url}); };
+    const auto zoom = [&] { canvas->zoom(2, canvas->imageRect().center()); };
+
+    ASSERT_TRUE(checkFrame(open, "initial open on A"));
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
+
+    ASSERT_TRUE(fixture.command("second"));
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
+    ASSERT_TRUE(checkFrame(zoom, "viewport on B"));
+    EXPECT_FALSE(leased(first));
+    EXPECT_TRUE(leased(second));
+
+    ASSERT_TRUE(fixture.command("first"));
+    ASSERT_TRUE(checkFrame(open, "rollback open on A"));
+    ASSERT_TRUE(checkFrame(zoom, "rollback viewport on A"));
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
+
+    ASSERT_TRUE(fixture.command("hide-second"));
+    ASSERT_TRUE(fixture.command("second"));
+    const auto renderedBeforeFailure = ViewportTestAccess::renderedRevision(*canvas);
+    zoom();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Error; }, 5000));
+    const auto error = HolonightFileBrowser::imageRuntimeError(RuntimeStatus::Unavailable);
+    EXPECT_EQ(document.error(), error);
+    EXPECT_TRUE(feedback->isVisible());
+    EXPECT_EQ(feedback->property("rawText").toString(), error);
+    EXPECT_EQ(ViewportTestAccess::renderedRevision(*canvas), renderedBeforeFailure);
+    EXPECT_TRUE(ViewportTestAccess::frame(*canvas).isNull());
+    EXPECT_FALSE(leased(first));
+
+    ASSERT_TRUE(fixture.command("restore-second"));
+    ASSERT_TRUE(checkFrame(open, "repaired open on B"));
+    EXPECT_FALSE(feedback->isVisible());
+    EXPECT_TRUE(leased(second));
+
+    EXPECT_TRUE(window->close());
+  }
+
   EXPECT_FALSE(leased(first));
-
-  // Repair the generation without replacing the selector. The next request must retry validation.
-  ASSERT_TRUE(fixture.command("restore-second"));
-  ASSERT_TRUE(selection.client(diagnostic)) << qPrintable(diagnostic);
-  EXPECT_TRUE(leased(second));
+  EXPECT_FALSE(leased(second));
+  EXPECT_TRUE((workerScopes() - scopesBefore).isEmpty());
 }

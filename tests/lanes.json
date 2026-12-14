@@ -93,7 +93,6 @@
     "ImageLoader.ReplacesPendingWorkAndDeliversOnGuiThreadAfterClearingBusy",
     "ImageLoader.RuntimeFailuresNeverPopulateForegroundOrPrefetchCache",
     "ImageLoader.ShutdownDrainsBlockedDecoderAndDropsPendingWork",
-    "IsolatedViewport.RefreshesProtectedGenerationBetweenRequests",
     "IsolatedDecoder.CancellationBetweenOperationsDoesNotDecode",
     "IsolatedDecoder.FormatPolicyDoesNotAdvertiseHostOnlyPlugins",
     "IsolatedDecoder.InfrastructureFailuresNeverBecomeProviderOutcomesOrFallback",
@@ -417,6 +416,7 @@
   "manual": [
     "FooterKeyHints.VisualCapture",
     "IsolatedViewport.CurrentAndOlderRuntime",
+    "IsolatedViewport.RefreshesProtectedGenerationBetweenRequests",
     "Workflow.ClipboardSeparateProcess"
   ]
 }
