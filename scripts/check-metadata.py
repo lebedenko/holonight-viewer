@@ -33,7 +33,7 @@ def check(desktop, metadata):
 
 
 def self_check(desktop, metadata):
-    for mime in ('image/tiff', 'image/svg+xml', 'image/gif'):
+    for mime in ('image/tiff', 'image/svg+xml', 'image/gif', 'image/avif', 'image/heif', 'image/heic'):
         cases = [(desktop.replace(mime + ';', ''), metadata),
                  (desktop, metadata.replace(f'<mediatype>{mime}</mediatype>', ''))]
         for damaged_desktop, damaged_metadata in cases:
