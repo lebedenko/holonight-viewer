@@ -26,6 +26,10 @@ class ImageCanvas : public QQuickPaintedItem {
  public:
   explicit ImageCanvas(QQuickItem* parent = nullptr);
   ~ImageCanvas() override;
+  ImageCanvas(const ImageCanvas&) = delete;
+  ImageCanvas& operator=(const ImageCanvas&) = delete;
+  ImageCanvas(ImageCanvas&&) = delete;
+  ImageCanvas& operator=(ImageCanvas&&) = delete;
   [[nodiscard]] ImageDocument* viewportDocument() const { return viewport_document_; }
   void setViewportDocument(ImageDocument* document);
   [[nodiscard]] int orientation() const { return orientation_; }

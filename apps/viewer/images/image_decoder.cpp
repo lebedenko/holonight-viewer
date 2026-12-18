@@ -17,12 +17,12 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
   const auto source = HolonightImages::loadSvg(file, kSvgFileLimitBytes, cancelled);
   DecodeResult result;
   result.information = std::move(facts);
+  if (source.outcome == HolonightImages::Outcome::ResourceLimit) {
+    result.error = QCoreApplication::translate("ImageDocument", "The SVG file exceeds the 10 MiB size limit.");
+    return result;
+  }
   if (source.outcome != HolonightImages::Outcome::Success) {
-    if (source.outcome == HolonightImages::Outcome::ResourceLimit) {
-      result.error = QCoreApplication::translate("ImageDocument", "The SVG file exceeds the 10 MiB size limit.");
-    } else {
-      result.outcome = source.outcome;
-    }
+    result.outcome = source.outcome;
     return result;
   }
   const QSize previewBound(256, 256);
@@ -120,7 +120,7 @@ QString rasterError(HolonightImages::Outcome outcome) {
   Q_UNREACHABLE();
 }
 HolonightFileBrowser::ImageRuntimeOptions viewerImageRuntimeOptions() {
-  return {QString::fromUtf8(VIEWER_IMAGE_RUNTIME)};
+  return {.directory = QString::fromUtf8(VIEWER_IMAGE_RUNTIME)};
 }
 
 DecodeResult decodeImage(const QUrl& url, const std::atomic_bool& cancelled) {

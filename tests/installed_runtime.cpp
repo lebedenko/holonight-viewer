@@ -277,7 +277,7 @@ int main(int argc, char* argv[]) {
   if (!portable && !gif && !gifFixturesReadable(args.at(1))) {
     return 1;
   }
-  const HolonightFileBrowser::ImageRuntimeOptions runtime{portable ? QString{} : args.last()};
+  const HolonightFileBrowser::ImageRuntimeOptions runtime{.directory = portable ? QString{} : args.last()};
   ImageDocument document(runtime);
   QQmlApplicationEngine engine;
   engine.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailProvider(runtime));

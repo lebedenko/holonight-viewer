@@ -5,22 +5,22 @@
   },
   {
     "name": "holonight-qt",
-    "revision": "1a1c106b042ca079bd54ad75498407e2923bc61a",
+    "revision": "b74ac0c44279de6fc835ccec4406e3abfbbd11e2",
     "options": [
       "-DBUILD_WAYLAND=ON"
     ]
   },
   {
     "name": "holonight-images",
-    "revision": "d57249000dfeaa023b17fcf23c154014da4bcfc5"
+    "revision": "38a07118d85f7482967154dc30e9cbcac92a0764"
   },
   {
     "name": "holonight-thumbnails",
-    "revision": "bed2a412f645970a3e95a108090ecd43e92f2dd2"
+    "revision": "9c5be96aac33fc1c35afe5d385d6c2704a9b6147"
   },
   {
     "name": "holonight-file-browser",
-    "revision": "ead90b8c03c76ada6a8caa09682219404450044b",
+    "revision": "68f4d23f995db6a844546566ff4c938d484af5a5",
     "options": [
       "-DBUILD_FILE_BROWSER_SEARCH=OFF",
       "-DBUILD_FILE_BROWSER_STORAGE=OFF",

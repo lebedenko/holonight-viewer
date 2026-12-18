@@ -43,7 +43,7 @@ int main(int argc, char* argv[]) {
   }
   QGuiApplication::setQuitOnLastWindowClosed(false);
   const auto runtime = parser.isSet("image-runtime")
-                           ? HolonightFileBrowser::ImageRuntimeOptions{parser.value("image-runtime")}
+                           ? HolonightFileBrowser::ImageRuntimeOptions{.directory = parser.value("image-runtime")}
                            : viewerImageRuntimeOptions();
   ImageDocument document(runtime, parser.isSet("experimental-isolated-svg"));
   QObject::connect(&app, &QGuiApplication::lastWindowClosed, &document, &ImageDocument::shutdown);

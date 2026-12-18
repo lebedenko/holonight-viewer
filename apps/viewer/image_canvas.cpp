@@ -14,8 +14,11 @@
 #include <cmath>
 
 namespace {
-std::atomic_bool viewport_cleanup_failed{false};
+std::atomic_bool& viewportCleanupFailed() {
+  static std::atomic_bool failed{false};
+  return failed;
 }
+}  // namespace
 
 ImageCanvas::ImageCanvas(QQuickItem* parent) : QQuickPaintedItem(parent) {
   QCoreApplication::instance()->installEventFilter(this);
@@ -85,7 +88,7 @@ void ImageCanvas::launchViewport() {
     return;
   }
   viewport_pending_ = false;
-  if (viewport_cleanup_failed.load()) {
+  if (viewportCleanupFailed().load()) {
     viewport_document_->failIsolatedSvg(
         HolonightFileBrowser::imageRuntimeError(HolonightImages::RuntimeStatus::CleanupFailure));
     return;
@@ -116,7 +119,7 @@ void ImageCanvas::launchViewport() {
     }
     *reply = client->rasterizeSvgViewport(bytes, {.bound = viewport}, transform, *cancel);
     if (reply->runtime == HolonightImages::RuntimeStatus::CleanupFailure) {
-      viewport_cleanup_failed.store(true);
+      viewportCleanupFailed().store(true);
     }
   });
   viewport_thread_->setParent(this);
