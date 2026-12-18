@@ -156,7 +156,7 @@ TEST(IsolatedDecoder, MissingOrInvalidBundleRejectsAHostReadablePng) {
   const auto url = fixture(dir);
   const std::atomic_bool running{false};
   for (const auto& path : {dir.filePath("missing"), dir.path()}) {
-    const auto result = decodeImageWithRuntime(url, running, {path});
+    const auto result = decodeImageWithRuntime(url, running, {.directory = path});
     EXPECT_EQ(result.runtime, RuntimeStatus::Unavailable);
     EXPECT_FALSE(result.outcome);
     EXPECT_TRUE(result.image.isNull());

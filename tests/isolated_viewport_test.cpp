@@ -74,18 +74,44 @@ void comparePixels(ImageCanvas& canvas, QSvgRenderer& renderer, QSizeF documentS
   const auto expected = paintDirect(canvas, renderer, documentSize, scale);
   int different = 0;
   QRect affected;
-  for (int y = 0; y < actual.height(); ++y) {
-    const auto* actualRow = reinterpret_cast<const QRgb*>(actual.constScanLine(y));
-    const auto* expectedRow = reinterpret_cast<const QRgb*>(expected.constScanLine(y));
-    for (int x = 0; x < actual.width(); ++x) {
-      if (actualRow[x] != expectedRow[x]) {
+  for (int row = 0; row < actual.height(); ++row) {
+    for (int column = 0; column < actual.width(); ++column) {
+      if (actual.pixel(column, row) != expected.pixel(column, row)) {
         ++different;
-        affected |= QRect(x, y, 1, 1);
+        affected |= QRect(column, row, 1, 1);
       }
     }
   }
   EXPECT_EQ(different, 0) << state << " differed in " << affected.x() << "," << affected.y() << " " << affected.width()
                           << "x" << affected.height();
+}
+
+bool leased(const QString& directory) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+  const auto descriptor = ::open(QFile::encodeName(directory).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (descriptor < 0) {
+    ADD_FAILURE() << "Cannot open generation " << qPrintable(directory);
+    return false;
+  }
+  const bool held = ::flock(descriptor, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+  ::close(descriptor);
+  return held;
+}
+
+QSet<QByteArray> workerScopes() {
+  QProcess process;
+  process.start("systemctl",
+                {"--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", "holonight-image*.scope"});
+  if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+    ADD_FAILURE() << "Cannot list Images worker scopes: " << process.readAllStandardError().constData();
+  }
+  QSet<QByteArray> scopes;
+  for (const auto& line : process.readAllStandardOutput().split('\n')) {
+    if (!line.trimmed().isEmpty()) {
+      scopes.insert(line.trimmed().split(' ').first());
+    }
+  }
+  return scopes;
 }
 
 }  // namespace
@@ -104,11 +130,11 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
   pixel.fill(Qt::red);
   ASSERT_TRUE(pixel.save(directory.filePath("pixel.png")));
   const std::atomic_bool cancelled{false};
-  const auto direct = decodeImageWithRuntime(url, cancelled, {"/missing-runtime"});
+  const auto direct = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"});
   ASSERT_FALSE(direct.svg_data.isEmpty());
   EXPECT_FALSE(direct.svg_isolated);
   SvgRuntimeSelection missingRuntime("/missing-runtime");
-  const auto unavailable = decodeImageWithRuntime(url, cancelled, {"/missing-runtime"}, &missingRuntime);
+  const auto unavailable = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"}, &missingRuntime);
   EXPECT_EQ(unavailable.runtime, HolonightImages::RuntimeStatus::Unavailable);
   SvgRuntimeSelection currentRuntime(viewer_test::imageRuntime.directory);
   const auto isolated = decodeImageWithRuntime(url, cancelled, viewer_test::imageRuntime, &currentRuntime);
@@ -124,13 +150,13 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
   EXPECT_FALSE(rejected.error.isEmpty());
   EXPECT_TRUE(rejected.svg_data.isEmpty());
   if (const auto older = qEnvironmentVariable("VIEWER_OLDER_SVG_RUNTIME"); !older.isEmpty()) {
-    ImageDocument document({older}, true);
+    ImageDocument document({.directory = older}, true);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("document"), QVariant::fromValue(&document)}});
     engine.loadFromModule("HolonightViewer", "Main");
     ASSERT_EQ(engine.rootObjects().size(), 1);
     SvgRuntimeSelection olderRuntime(older);
-    const auto preview = decodeImageWithRuntime(url, cancelled, {older}, &olderRuntime);
+    const auto preview = decodeImageWithRuntime(url, cancelled, {.directory = older}, &olderRuntime);
     ASSERT_TRUE(preview.svg_isolated) << qPrintable(preview.error);
     document.open({url});
     ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Error; }, 5000));
@@ -177,7 +203,7 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
     measuring = false;
     EXPECT_TRUE(settled);
     EXPECT_GE(swapped, 0) << qPrintable(document.error());
-    return swapped / 1e6;
+    return static_cast<double>(swapped) / 1e6;
   };
   const auto fixtures = SvgViewportFixtures::fixtures();
   QUrl previous;
@@ -214,10 +240,10 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
       }
     }
     for (std::size_t i = 0; i < samples.size(); ++i) {
-      auto& times = samples[i];
+      auto& times = samples.at(i);
       std::ranges::sort(times);
       const auto p95 = times[18];
-      const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan"}[i] + "_p95_ms";
+      const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan"}.at(i) + "_p95_ms";
       RecordProperty(key.constData(), QString::number(p95, 'f', 2).toStdString());
       EXPECT_LE(p95, i == 0 ? 250 : 150) << key.constData();
     }
@@ -257,6 +283,11 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   struct Fixture {
     QProcess process;
 
+    Fixture() = default;
+    Fixture(const Fixture&) = delete;
+    Fixture& operator=(const Fixture&) = delete;
+    Fixture(Fixture&&) = delete;
+    Fixture& operator=(Fixture&&) = delete;
     ~Fixture() {
       process.closeWriteChannel();
       if (process.state() != QProcess::NotRunning) {
@@ -287,33 +318,6 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   ASSERT_FALSE(first.isEmpty());
   ASSERT_FALSE(second.isEmpty());
 
-  const auto leased = [](const QString& directory) {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
-    const auto fd = ::open(QFile::encodeName(directory).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) {
-      ADD_FAILURE() << "Cannot open generation " << qPrintable(directory);
-      return false;
-    }
-    const bool held = ::flock(fd, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK;
-    ::close(fd);
-    return held;
-  };
-
-  const auto workerScopes = [] {
-    QProcess process;
-    process.start("systemctl",
-                  {"--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", "holonight-image*.scope"});
-    if (!process.waitForFinished(5000) || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-      ADD_FAILURE() << "Cannot list Images worker scopes: " << process.readAllStandardError().constData();
-    }
-    QSet<QByteArray> scopes;
-    for (const auto& line : process.readAllStandardOutput().split('\n')) {
-      if (!line.trimmed().isEmpty()) {
-        scopes.insert(line.trimmed().split(' ').first());
-      }
-    }
-    return scopes;
-  };
   const auto scopesBefore = workerScopes();
 
   {
@@ -328,8 +332,8 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
     // A second validation would open another directory descriptor for the same generation.
     const QDir descriptors("/proc/self/fd");
     int firstDescriptors = 0;
-    for (const auto& fd : descriptors.entryList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
-      firstDescriptors += QFile::symLinkTarget(descriptors.filePath(fd)) == first ? 1 : 0;
+    for (const auto& descriptor : descriptors.entryList(QDir::AllEntries | QDir::NoDotAndDotDot)) {
+      firstDescriptors += QFile::symLinkTarget(descriptors.filePath(descriptor)) == first ? 1 : 0;
     }
     EXPECT_EQ(firstDescriptors, 1);
     unchanged.reset();
@@ -383,7 +387,7 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   ASSERT_TRUE(direct.load(bytes));
 
   {
-    ImageDocument document({managed}, true);
+    ImageDocument document({.directory = managed}, true);
     QObject::connect(qGuiApp, &QGuiApplication::lastWindowClosed, &document, &ImageDocument::shutdown);
     quint64 swappedRevision = 0;
     QQmlApplicationEngine engine;

@@ -38,11 +38,13 @@ inline auto fixtures() {
                QByteArray::number((index * 53) % 380) + " q 12,-16 24,0 t 16,13 z'/>";
   }
   return std::array{
-      Fixture{"fractional", start + shapes + end},
-      Fixture{"embedded", start + shapes +
-                              "<image x='50' y='34' width='495' height='320' xlink:href='data:image/png;base64," +
-                              png.toBase64() + "'/>" + end},
-      Fixture{"complex", start + complex + end},
+      Fixture{.name = "fractional", .bytes = start + shapes + end},
+      Fixture{
+          .name = "embedded",
+          .bytes = start + shapes + "<image x='50' y='34' width='495' height='320' xlink:href='data:image/png;base64," +
+                   png.toBase64() + "'/>" + end,
+      },
+      Fixture{.name = "complex", .bytes = start + complex + end},
   };
 }
 
