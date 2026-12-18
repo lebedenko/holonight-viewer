@@ -79,6 +79,8 @@ endif()
 
 # Separate processes are required because Qt fixes the display scale at startup.
 # CI provides Xvfb for offscreen OpenGL; local runs can use their existing display.
+# The basic render loop retains Qt scene graph allocations under LeakSanitizer.
+# The threaded loop preserves OpenGL rendering and releases those allocations.
 find_program(VIEWER_XVFB_RUN xvfb-run)
 set(separator_runner)
 if(VIEWER_XVFB_RUN)
@@ -90,7 +92,7 @@ foreach(theme dark light)
     add_test(NAME "${separator_test}" COMMAND ${separator_runner} ${viewer_bus_runner} $<TARGET_FILE:viewer-smoke>
       --gtest_filter=MenuLayout.SeparatorsRenderAsPhysicalHairlines)
     set_tests_properties("${separator_test}" PROPERTIES TIMEOUT 30 ENVIRONMENT
-      "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=opengl;QSG_RENDER_LOOP=basic;LIBGL_ALWAYS_SOFTWARE=1;QT_SCALE_FACTOR=${scale};HOLONIGHT_APPEARANCE_FILE=${CMAKE_SOURCE_DIR}/tests/fixtures/${theme}.toml;QML_IMPORT_PATH=${VIEWER_RUNTIME_QML_PATH};VIEWER_CAPTURE_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/${separator_test}")
+      "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=opengl;QSG_RENDER_LOOP=threaded;LIBGL_ALWAYS_SOFTWARE=1;QT_SCALE_FACTOR=${scale};HOLONIGHT_APPEARANCE_FILE=${CMAKE_SOURCE_DIR}/tests/fixtures/${theme}.toml;QML_IMPORT_PATH=${VIEWER_RUNTIME_QML_PATH};VIEWER_CAPTURE_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/${separator_test}")
   endforeach()
 endforeach()
 
