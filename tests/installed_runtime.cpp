@@ -1,15 +1,18 @@
 #include "image_canvas.h"
 #include "image_document.h"
 
+#include <QClipboard>
 #include <QDeadlineTimer>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImageReader>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QTextStream>
 #include <QThread>
 #include <QTimer>
@@ -126,6 +129,42 @@ bool openReady(ImageDocument& document, const QString& path) {
   }
   QTextStream(stderr) << "Still frame failed: " << document.error() << '\n';
   return false;
+}
+
+bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine) {
+  QTemporaryDir directory;
+  if (!directory.isValid()) {
+    return false;
+  }
+  QFile file(directory.filePath("sample.svg"));
+  const QByteArray bytes = R"(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+    <rect width="40" height="20" fill="#00ff00"/></svg>)";
+  if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+    return false;
+  }
+  file.close();
+  auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+  auto* canvas = window ? window->findChild<ImageCanvas*>("imageCanvas") : nullptr;
+  if (!canvas || !openReady(document, file.fileName()) || document.svgRenderer() || document.isolatedSvg() != bytes ||
+      document.previewImage().size() != QSize(256, 128) ||
+      document.previewImage().pixelColor(128, 64) != QColor(Qt::green)) {
+    return false;
+  }
+  if (!waitUntil([&] {
+        const auto frame = window->grabWindow();
+        const auto center = canvas->mapToScene(canvas->imageRect().center()) * window->devicePixelRatio();
+        return frame.valid(center.toPoint()) && frame.pixelColor(center.toPoint()) == QColor(Qt::green);
+      })) {
+    return false;
+  }
+  auto* clipboard = QGuiApplication::clipboard();
+  clipboard->clear();
+  document.copyImage();
+  if (!waitUntil([&] { return !document.clipboard()->busy(); }) || !clipboard->mimeData()) {
+    return false;
+  }
+  const auto image = QImage::fromData(clipboard->mimeData()->data("image/png"), "PNG");
+  return image.size() == QSize(40, 20) && image.pixelColor(20, 10) == QColor(Qt::green);
 }
 
 bool verifyGifPixels(ImageDocument& document, ImageCanvas& canvas, const QString& fixture) {
@@ -292,5 +331,10 @@ int main(int argc, char* argv[]) {
   if (gif) {
     return verifyGif(document, engine, mode, args.at(2)) ? 0 : 1;
   }
+  if (!verifySvg(document, engine)) {
+    QTextStream(stderr) << "SVG acceptance failed: " << document.error() << '\n';
+    return 1;
+  }
+  QTextStream(stdout) << "Isolated SVG preview, canvas and clipboard passed\n";
   return verifyFormats(document, engine, args.at(1), app);
 }

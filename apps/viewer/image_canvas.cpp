@@ -88,6 +88,11 @@ void ImageCanvas::launchViewport() {
     return;
   }
   viewport_pending_ = false;
+  if (!viewport_document_->svg_runtime_) {
+    viewport_document_->failIsolatedSvg(
+        HolonightFileBrowser::imageRuntimeError(HolonightImages::RuntimeStatus::Unavailable));
+    return;
+  }
   if (viewportCleanupFailed().load()) {
     viewport_document_->failIsolatedSvg(
         HolonightFileBrowser::imageRuntimeError(HolonightImages::RuntimeStatus::CleanupFailure));

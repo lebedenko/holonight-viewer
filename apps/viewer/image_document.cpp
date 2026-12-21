@@ -24,14 +24,9 @@ QUrl commandLineUrl(const QString& argument) {
   return QUrl::fromLocalFile(QDir::current().absoluteFilePath(argument));
 }
 
-ImageDocument::ImageDocument(QObject* parent) : ImageDocument(decodeImage, parent) {}
+ImageDocument::ImageDocument(QObject* parent) : ImageDocument(viewerImageRuntimeOptions(), parent) {}
 ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, QObject* parent)
-    : ImageDocument(runtime, false, parent) {}
-
-ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime, bool isolatedSvg,
-                             QObject* parent)
-    : ImageDocument(runtime, isolatedSvg ? std::make_shared<SvgRuntimeSelection>(runtime.directory) : nullptr, parent) {
-}
+    : ImageDocument(runtime, std::make_shared<SvgRuntimeSelection>(runtime.directory), parent) {}
 
 ImageDocument::ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime,
                              std::shared_ptr<SvgRuntimeSelection> svgRuntime, QObject* parent)
@@ -220,10 +215,10 @@ bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult&
   bool valid = request.request_id == request_id_ && result.runtime == HolonightImages::RuntimeStatus::Success &&
                result.error.isEmpty() && (!result.outcome || *result.outcome == HolonightImages::Outcome::Success) &&
                (!result.image.isNull() || !result.svg_data.isEmpty());
-  if (valid && !result.svg_isolated && !result.svg_data.isEmpty()) {
+  if (valid && result.svg_local_images) {
     QSvgRenderer validation;
     validation.setOptions(QtSvg::DisableAnimations);
-    valid = result.svg_local_images ? validation.load(request.url.toLocalFile()) : validation.load(result.svg_data);
+    valid = validation.load(request.url.toLocalFile());
   }
   if (!valid) {
     return false;
@@ -260,15 +255,13 @@ void ImageDocument::applyDecoded(const Request& request, DecodeResult result) {
   svg_data_ = std::move(result.svg_data);
   svg_size_ = result.svg_size;
   svg_local_images_ = result.svg_local_images;
-  svg_isolated_ = result.svg_isolated;
   svg_renderer_.setOptions(QtSvg::DisableAnimations);
   if (result.runtime != HolonightImages::RuntimeStatus::Success) {
     error_ = HolonightFileBrowser::imageRuntimeError(result.runtime);
   } else {
     error_ = result.outcome ? rasterError(*result.outcome) : std::move(result.error);
   }
-  if (error_.isEmpty() && !svg_isolated_ && information_.format == QLatin1String("SVG") &&
-      !(svg_local_images_ ? svg_renderer_.load(request.url.toLocalFile()) : svg_renderer_.load(svg_data_))) {
+  if (error_.isEmpty() && svg_local_images_ && !svg_renderer_.load(request.url.toLocalFile())) {
     svg_data_.clear();
     svg_size_ = {};
     error_ = tr("The SVG file is damaged or could not be parsed.");
@@ -389,6 +382,7 @@ void ImageDocument::copyImage() {
               .local_path = localPath(),
               .intrinsic_size = svg_size_,
               .local_images = svg_local_images_,
+              .runtime = svg_runtime_,
           },
           orientation_, file_name_);
     } else {

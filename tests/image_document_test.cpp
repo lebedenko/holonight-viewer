@@ -695,21 +695,14 @@ QByteArray malformedSvg() {
 
 TEST(Document, SvgWithViewBoxDecodesToViewBoxSize) {
   ImageDocument document{viewer_test::imageRuntime};
-  bool rendererWasValidWhenPublished = false;
-  QObject::connect(&document, &ImageDocument::changed, [&] {
-    if (document.state() == ImageDocument::Ready && document.svgRenderer() != nullptr) {
-      rendererWasValidWhenPublished = document.svgRenderer()->isValid();
-    }
-  });
   document.open({writeFixture("valid-with-viewBox.svg", svgWithViewBox())});
   ASSERT_TRUE(settled(document));
   ASSERT_EQ(document.state(), ImageDocument::Ready) << document.error().toStdString();
   EXPECT_EQ(document.information().format, "SVG");
   EXPECT_EQ(document.information().decoded_size, QSize(100, 200));
   EXPECT_TRUE(document.image().isNull());
-  ASSERT_NE(document.svgRenderer(), nullptr);
-  EXPECT_TRUE(document.svgRenderer()->isValid());
-  EXPECT_TRUE(rendererWasValidWhenPublished);
+  EXPECT_EQ(document.svgRenderer(), nullptr);
+  EXPECT_EQ(document.isolatedSvg(), svgWithViewBox());
   EXPECT_EQ(document.transformedDimensions(), QSize(100, 200));
   document.transform(1);
   EXPECT_EQ(document.transformedDimensions(), QSize(200, 100));
@@ -787,11 +780,12 @@ TEST(Document, SelectingAwayFromSvgClearsRendererAndBytes) {
   document.open({writeFixture("cleared.svg", svgWithViewBox())});
   ASSERT_TRUE(settled(document));
   ASSERT_EQ(document.state(), ImageDocument::Ready);
-  ASSERT_NE(document.svgRenderer(), nullptr);
+  ASSERT_EQ(document.isolatedSvg(), svgWithViewBox());
   document.open({writeFixture("after-svg.png", encodedImage("PNG"))});
   ASSERT_TRUE(settled(document));
   ASSERT_EQ(document.state(), ImageDocument::Ready);
   EXPECT_EQ(document.svgRenderer(), nullptr);
+  EXPECT_TRUE(document.isolatedSvg().isEmpty());
   EXPECT_TRUE(document.previewImage().cacheKey() == document.image().cacheKey());
 }
 
@@ -942,12 +936,8 @@ TEST(Document, SelfContainedSvgRendererUsesRetainedBytesAfterPathReplacement) {
   ASSERT_TRUE(settled(document));
   ASSERT_EQ(document.state(), ImageDocument::Ready);
   EXPECT_EQ(document.svgSize(), QSizeF(100, 200));
-  QImage pixels(100, 200, QImage::Format_ARGB32_Premultiplied);
-  pixels.fill(Qt::transparent);
-  QPainter painter(&pixels);
-  document.svgRenderer()->render(&painter, pixels.rect());
-  painter.end();
-  EXPECT_EQ(pixels.pixelColor(50, 100), QColor(Qt::red));
+  EXPECT_EQ(document.svgRenderer(), nullptr);
+  EXPECT_EQ(document.isolatedSvg(), svgWithViewBox());
   EXPECT_EQ(document.previewImage().pixelColor(20, 20), QColor(Qt::red));
 }
 TEST(Document, SvgRejectsExternalResourcesWithoutSelectingLocalFallback) {
@@ -1116,7 +1106,8 @@ TEST(Document, PastedFilesPreserveViewOnFailure) {
   ASSERT_TRUE(QTest::qWaitFor([&] { return success.count() == 1; }));
   EXPECT_EQ(document.url(), valid);
   EXPECT_EQ(document.orientation(), 0);
-  EXPECT_NE(document.svgRenderer(), nullptr);
+  EXPECT_EQ(document.svgRenderer(), nullptr);
+  EXPECT_FALSE(document.isolatedSvg().isEmpty());
   const auto link = QUrl::fromLocalFile(folder.filePath("link.png"));
   ASSERT_TRUE(QFile::link(original.toLocalFile(), link.toLocalFile()));
   document.tryOpenPastedPath(link);

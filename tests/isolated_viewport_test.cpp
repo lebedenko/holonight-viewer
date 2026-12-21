@@ -4,10 +4,12 @@
 #include "image_runtime.h"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
+#include <QMimeData>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QQmlApplicationEngine>
@@ -130,34 +132,37 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
   pixel.fill(Qt::red);
   ASSERT_TRUE(pixel.save(directory.filePath("pixel.png")));
   const std::atomic_bool cancelled{false};
-  const auto direct = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"});
-  ASSERT_FALSE(direct.svg_data.isEmpty());
-  EXPECT_FALSE(direct.svg_isolated);
-  SvgRuntimeSelection missingRuntime("/missing-runtime");
-  const auto unavailable = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"}, &missingRuntime);
+  const auto unavailable = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"});
+  EXPECT_TRUE(unavailable.svg_data.isEmpty());
   EXPECT_EQ(unavailable.runtime, HolonightImages::RuntimeStatus::Unavailable);
+  ASSERT_TRUE(writeSvg(directory.filePath("manifest.json"), "{}").isLocalFile());
+  const auto invalid = decodeImageWithRuntime(url, cancelled, {.directory = directory.path()});
+  EXPECT_NE(invalid.runtime, HolonightImages::RuntimeStatus::Success);
+  EXPECT_TRUE(invalid.svg_data.isEmpty());
   SvgRuntimeSelection currentRuntime(viewer_test::imageRuntime.directory);
   const auto isolated = decodeImageWithRuntime(url, cancelled, viewer_test::imageRuntime, &currentRuntime);
   ASSERT_EQ(isolated.runtime, HolonightImages::RuntimeStatus::Success) << qPrintable(isolated.error);
-  EXPECT_TRUE(isolated.svg_isolated);
-  EXPECT_EQ(isolated.svg_data, direct.svg_data);
-  EXPECT_EQ(isolated.svg_size, direct.svg_size);
-  EXPECT_EQ(isolated.svg_preview, direct.svg_preview.convertToFormat(isolated.svg_preview.format()));
+  const auto bytes = SvgViewportFixtures::fixtures()[0].bytes;
+  const auto direct =
+      HolonightImages::rasterizeSvg(bytes, {.bound = QSize(256, 256), .outputBytes = 256 * 256 * 4}, cancelled);
+  EXPECT_FALSE(isolated.svg_local_images);
+  EXPECT_EQ(isolated.svg_data, bytes);
+  EXPECT_EQ(isolated.svg_size, direct.inspection.facts.documentSize);
+  EXPECT_EQ(isolated.svg_preview, direct.image.convertToFormat(isolated.svg_preview.format()));
   const auto linked = decodeImageWithRuntime(local, cancelled, viewer_test::imageRuntime, &currentRuntime);
   EXPECT_TRUE(linked.svg_local_images) << qPrintable(linked.error);
-  EXPECT_FALSE(linked.svg_isolated);
   const auto rejected = decodeImageWithRuntime(remote, cancelled, viewer_test::imageRuntime, &currentRuntime);
   EXPECT_FALSE(rejected.error.isEmpty());
   EXPECT_TRUE(rejected.svg_data.isEmpty());
   if (const auto older = qEnvironmentVariable("VIEWER_OLDER_SVG_RUNTIME"); !older.isEmpty()) {
-    ImageDocument document({.directory = older}, true);
+    ImageDocument document({.directory = older});
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("document"), QVariant::fromValue(&document)}});
     engine.loadFromModule("HolonightViewer", "Main");
     ASSERT_EQ(engine.rootObjects().size(), 1);
     SvgRuntimeSelection olderRuntime(older);
     const auto preview = decodeImageWithRuntime(url, cancelled, {.directory = older}, &olderRuntime);
-    ASSERT_TRUE(preview.svg_isolated) << qPrintable(preview.error);
+    ASSERT_FALSE(preview.svg_preview.isNull()) << qPrintable(preview.error);
     document.open({url});
     ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Error; }, 5000));
     EXPECT_EQ(document.error(), HolonightFileBrowser::imageRuntimeError(HolonightImages::RuntimeStatus::Unavailable));
@@ -169,7 +174,7 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
   ASSERT_EQ(qgetenv("QSG_RENDER_LOOP"), "basic");
   QTemporaryDir directory;
   ASSERT_TRUE(directory.isValid());
-  ImageDocument document(viewer_test::imageRuntime, true);
+  ImageDocument document(viewer_test::imageRuntime);
   QQmlApplicationEngine engine;
   engine.setInitialProperties({{QStringLiteral("document"), QVariant::fromValue(&document)}});
   engine.loadFromModule("HolonightViewer", "Main");
@@ -387,7 +392,7 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   ASSERT_TRUE(direct.load(bytes));
 
   {
-    ImageDocument document({.directory = managed}, true);
+    ImageDocument document({.directory = managed});
     QObject::connect(qGuiApp, &QGuiApplication::lastWindowClosed, &document, &ImageDocument::shutdown);
     quint64 swappedRevision = 0;
     QQmlApplicationEngine engine;
@@ -435,6 +440,17 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
     ASSERT_TRUE(fixture.command("second"));
     EXPECT_TRUE(leased(first));
     EXPECT_FALSE(leased(second));
+    auto* clipboard = QGuiApplication::clipboard();
+    clipboard->setText("previous");
+    document.copyImage();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+    EXPECT_TRUE(clipboard->mimeData()->hasFormat("image/png"));
+    EXPECT_FALSE(leased(first));
+    EXPECT_TRUE(leased(second));
+
+    ASSERT_TRUE(fixture.command("first"));
+    ASSERT_TRUE(checkFrame(open, "reopen on A"));
+    ASSERT_TRUE(fixture.command("second"));
     ASSERT_TRUE(checkFrame(zoom, "viewport on B"));
     EXPECT_FALSE(leased(first));
     EXPECT_TRUE(leased(second));
@@ -447,6 +463,12 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
 
     ASSERT_TRUE(fixture.command("hide-second"));
     ASSERT_TRUE(fixture.command("second"));
+    clipboard->setText("previous");
+    document.copyImage();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+    EXPECT_EQ(clipboard->text(), "previous");
+    EXPECT_TRUE(document.clipboard()->feedback().startsWith("Could not prepare"));
+    EXPECT_EQ(document.state(), ImageDocument::Ready);
     const auto renderedBeforeFailure = ViewportTestAccess::renderedRevision(*canvas);
     zoom();
     ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Error; }, 5000));

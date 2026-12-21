@@ -5,13 +5,18 @@
 #include <QThread>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
+
+class SvgRuntimeSelection;
 
 struct SvgClipboardSource {
   QByteArray bytes;
   QString local_path;
   QSizeF intrinsic_size;
   bool local_images = false;
+  std::shared_ptr<SvgRuntimeSelection> runtime{};
 };
 
 // Intrinsic pixels, proportionally reduced to the application's decoded-image limits.
@@ -46,6 +51,6 @@ class ClipboardController : public QObject {
   QObject* worker_;
   Prepare prepare_;
   bool busy_ = false;
-  bool stopping_ = false;
+  std::atomic_bool stopping_{false};
   QString feedback_;
 };

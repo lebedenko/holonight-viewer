@@ -1,4 +1,5 @@
 #include "image_document.h"
+#include "image_orientation.h"
 #include "image_runtime.h"
 
 #include <QClipboard>
@@ -55,15 +56,18 @@ TEST(SvgClipboard, AnimatedMarkupRemainsStaticAndStopsAfterNavigation) {
   ImageDocument document{viewer_test::imageRuntime};
   document.open({url});
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
-  auto* renderer = document.svgRenderer();
-  ASSERT_NE(renderer, nullptr);
-  EXPECT_TRUE(renderer->options().testFlag(QtSvg::DisableAnimations));
-  QSignalSpy repaint(renderer, &QSvgRenderer::repaintNeeded);
+  EXPECT_EQ(document.svgRenderer(), nullptr);
+  EXPECT_EQ(document.previewImage().pixelColor(10, 10), QColor(Qt::red));
+  QSignalSpy changes(&document, &ImageDocument::previewImageChanged);
   QTest::qWait(150);
-  EXPECT_TRUE(repaint.isEmpty());
+  EXPECT_TRUE(changes.isEmpty());
+  document.copyImage();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+  const auto image = QImage::fromData(QGuiApplication::clipboard()->mimeData()->data("image/png"), "PNG");
+  ASSERT_EQ(image.size(), QSize(40, 20));
+  EXPECT_EQ(image.pixelColor(10, 10), QColor(Qt::red));
   document.open({QUrl::fromLocalFile(directory.filePath("missing.png"))});
-  QTest::qWait(150);
-  EXPECT_TRUE(repaint.isEmpty());
+  EXPECT_TRUE(document.isolatedSvg().isEmpty());
 }
 
 TEST(SvgClipboard, IntrinsicSizeIsRoundedAndOversizedDimensionsAreBounded) {
@@ -118,4 +122,58 @@ TEST(SvgClipboard, ResolvesLocalImagesAndKeepsClipboardOnPreparationFailure) {
   ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
   EXPECT_EQ(QGuiApplication::clipboard()->text(), "preserve me");
   EXPECT_TRUE(document.clipboard()->feedback().startsWith("Could not prepare"));
+}
+
+TEST(SvgClipboard, MissingRuntimePreservesClipboardWithoutFallback) {
+  ClipboardController clipboard;
+  QGuiApplication::clipboard()->setText("keep");
+  clipboard.copySvg({.bytes = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'/>",
+                     .local_path = {},
+                     .intrinsic_size = {4, 2},
+                     .runtime = std::make_shared<SvgRuntimeSelection>("/missing-runtime")},
+                    0, "valid.svg");
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !clipboard.busy(); }));
+  EXPECT_EQ(QGuiApplication::clipboard()->text(), "keep");
+  EXPECT_TRUE(clipboard.feedback().startsWith("Could not prepare"));
+}
+
+TEST(IsolatedHost, SvgClipboardMatchesCapturedReferenceAndStopsOnShutdown) {
+  ASSERT_TRUE(viewer_test::explicitRuntime);
+  QTemporaryDir directory;
+  ASSERT_TRUE(directory.isValid());
+  for (const auto& bytes : {QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40.6 20.2'>"
+                                       "<rect width='20' height='20' fill='red' fill-opacity='0.5'/></svg>"),
+                            QByteArray("<svg xmlns='http://www.w3.org/2000/svg' width='40000' height='1'>"
+                                       "<rect width='40000' height='1' fill='red'/></svg>")}) {
+    ImageDocument document(viewer_test::imageRuntime);
+    const auto url = writeSvg(directory, "copy.svg", bytes);
+    document.open({url});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
+    const auto bound = svgClipboardSize(document.svgSize());
+    document.transform(1);
+    ASSERT_TRUE(writeSvg(directory, "copy.svg", "replaced").isLocalFile());
+    QGuiApplication::clipboard()->setText("previous");
+    document.copyImage();
+    ASSERT_TRUE(document.clipboard()->busy());
+    document.open({QUrl::fromLocalFile(directory.filePath("missing.png"))});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+    const auto image = QImage::fromData(QGuiApplication::clipboard()->mimeData()->data("image/png"), "PNG");
+    ASSERT_FALSE(image.isNull()) << qPrintable(document.clipboard()->feedback());
+    const auto reference = HolonightImages::rasterizeSvg(bytes, {.bound = bound, .outputBytes = 256 * 1024 * 1024},
+                                                         std::atomic_bool{false});
+    ASSERT_FALSE(reference.image.isNull());
+    EXPECT_EQ(image, ImageOrientation::apply(reference.image, 1).convertToFormat(image.format()));
+  }
+
+  ImageDocument document(viewer_test::imageRuntime);
+  document.open(
+      {writeSvg(directory, "stop.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='512' height='512'/>")});
+  ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
+  QSignalSpy finished(&document, &ImageDocument::shutdownFinished);
+  QGuiApplication::clipboard()->setText("keep");
+  document.copyImage();
+  ASSERT_TRUE(document.clipboard()->busy());
+  document.shutdown();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !finished.isEmpty(); }));
+  EXPECT_EQ(QGuiApplication::clipboard()->text(), "keep");
 }

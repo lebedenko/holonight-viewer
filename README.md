@@ -79,12 +79,13 @@ opens when present; a missing `frame:1.png` is rejected as a URL, while
 `./frame:1.png` reports the normal missing-file error. `--help` and `--version` are
 supported.
 
-Use `--experimental-isolated-svg` to render self-contained static SVGs with
-the isolated viewport renderer for that invocation. Pass `--image-runtime
-DIRECTORY` to select a staged bundle with SVG viewport support. Local linked
-images continue to use filename-relative rendering. The experiment applies to
-the image canvas and its information preview. Clipboard rendering and the grid
-use their existing paths. See the [viewport design](docs/sdd/isolated-svg-viewport/DESIGN.md).
+Viewer uses the Images sandbox for self-contained SVGs, including the
+information preview, canvas and Copy Image. Use `--image-runtime DIRECTORY`
+to select a staged bundle. The canvas requires SVG protocol 2 and
+`svgViewport: 1`. An older bundle may produce a preview before Viewer reports
+that canvas rendering is unavailable. Viewer never retries these operations
+in-process. The hidden `--experimental-isolated-svg` option remains accepted
+for compatibility and has no effect. See the [viewport design](docs/sdd/isolated-svg-viewport/DESIGN.md).
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for current native and container commands.
 
@@ -333,17 +334,18 @@ and Display P3. The runtime converts those pixels to sRGB and rejects HDR.
 For the other raster formats, the runtime accepts untagged pixels and Qt's
 named color spaces. A missing or invalid runtime fails the request without
 in-process fallback. GIF playback also uses Images isolation when a protected
-GIF-capable runtime is available. By default, Viewer renders SVG in its own process. See the
+GIF-capable runtime is available. See the
 [still decoding contract](docs/sdd/isolated-static-raster/DESIGN.md) and
 [GIF playback design](docs/sdd/gif-animation-playback/DESIGN.md#sandboxed-playback).
 
-The default SVG path renders as true vector graphics, staying crisp at any zoom level instead of being
-decoded to a fixed-resolution raster; it is not subject to the pixel/decoded-image
-limits below or the decode cache, and it carries no EXIF. SVG files are capped at
-10 MiB, checked against both reported size and actual bytes by HoloNight Images. Self-contained SVGs
-load retained bytes into the GUI renderer; documents with local linked images retain filename-relative loading.
-Other resource-policy violations report an unsupported-resource error. Layout, information and bounded previews
-prefer the document's default size over its viewBox; vector layout retains fractional dimensions.
+Viewer captures up to 10 MiB of SVG source, checking the reported size and
+actual bytes. It retains fractional dimensions and prefers the default size
+over the viewBox. SVGs carry no EXIF and bypass the decode cache. Images
+renders the information preview within 256 × 256 pixels and redraws the
+visible region from the captured source at the current display scale.
+The viewport is limited to 16,384 physical pixels per side and 256 MiB of
+pixel data. Only SVGs classified as linking local images use filename-relative
+rendering in Viewer. Remote and mixed unsupported references are rejected.
 See [shared SVG support](docs/sdd/shared-svg-support/SPEC.md). `.svgz` (gzip-compressed) and animated
 (SMIL/CSS) SVG are not supported — only the static markup renders.
 
@@ -545,10 +547,9 @@ Performance acceptance requires explicit user review of the measured tradeoffs.
   frames with one frame of look-ahead. The canvas swaps frames in place, preserving
   zoom, pan and fit. Replay uses the captured GIF bytes, and Viewer learns the
   frame count when decoding reaches the end.
-- **SVG by default:** rendered directly as vector geometry every frame, never rasterized to a
-  cached `QImage`, so it never enters the decode cache and stays crisp through an
-  interactive zoom. The Image Information thumbnail still rasterizes it (bounded, on
-  demand) since vector fidelity does not matter at that scale.
+- **Self-contained SVG** uses a viewport-sized frame. During zoom or pan,
+  Viewer transforms the last frame until the new one arrives. The size of
+  the full zoomed document does not determine the frame allocation.
 - **Memory beyond the bounds:** decoding/conversion and canvas textures add temporary
   memory, and codec-private allocations are not covered, so the limits are not a
   whole-process guarantee. Zoom, pan and transforms reuse the decoded image and a

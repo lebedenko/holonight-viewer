@@ -26,7 +26,12 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
     return result;
   }
   const QSize previewBound(256, 256);
-  if (svgRuntime != nullptr) {
+  if (!svgRuntime) {
+    result.runtime = HolonightImages::RuntimeStatus::Unavailable;
+    result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
+    return result;
+  }
+  {
     using namespace HolonightImages;
     QString diagnostic;
     const auto client = svgRuntime->client(diagnostic);
@@ -46,7 +51,6 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
     }
     const auto& inspection = reply.result->inspection;
     if (inspection.outcome == Outcome::Success) {
-      result.svg_isolated = true;
       result.svg_size = inspection.facts.documentSize;
       result.information.format = QStringLiteral("SVG");
       result.information.decoded_size = result.svg_size.toSize().expandedTo(QSize(1, 1));
@@ -69,8 +73,6 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
   if (inspection.outcome == HolonightImages::Outcome::Unsupported && renderer.isValid()) {
     result.svg_size = inspection.facts.documentSize;
     result.svg_local_images = true;
-  } else if (inspection.outcome == HolonightImages::Outcome::Success) {
-    result.svg_size = inspection.facts.documentSize;
   } else if (inspection.outcome == HolonightImages::Outcome::Cancelled) {
     result.outcome = inspection.outcome;
     return result;
@@ -89,11 +91,7 @@ DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInfo
   result.information.format = QStringLiteral("SVG");
   result.information.decoded_size = result.svg_size.toSize().expandedTo(QSize(1, 1));
   result.svg_data = source.bytes;
-  result.svg_preview = result.svg_local_images
-                           ? renderLocalSvg(renderer, result.svg_size, previewBound, cancelled)
-                           : HolonightImages::rasterizeSvg(
-                                 source.bytes, {.bound = previewBound, .outputBytes = kImageLimitBytes}, cancelled)
-                                 .image;
+  result.svg_preview = renderLocalSvg(renderer, result.svg_size, previewBound, cancelled);
   return result;
 }
 QString limitError() {
@@ -123,13 +121,13 @@ HolonightFileBrowser::ImageRuntimeOptions viewerImageRuntimeOptions() {
   return {.directory = QString::fromUtf8(VIEWER_IMAGE_RUNTIME)};
 }
 
-DecodeResult decodeImage(const QUrl& url, const std::atomic_bool& cancelled) {
-  return decodeImageWithRuntime(url, cancelled, viewerImageRuntimeOptions());
-}
-
 DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& cancelled,
                                     const HolonightFileBrowser::ImageRuntimeOptions& runtime,
                                     SvgRuntimeSelection* svgRuntime) {
+  std::optional<SvgRuntimeSelection> selection;
+  if (!svgRuntime) {
+    svgRuntime = &selection.emplace(runtime.directory);
+  }
   const HolonightImages::IsolatedClient client(runtime.directory);
   return decodeImageWithOperations(url, cancelled,
                                    {

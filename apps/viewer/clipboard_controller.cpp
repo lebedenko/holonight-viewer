@@ -2,6 +2,7 @@
 
 #include "clipboard_png_p.h"
 #include "image_orientation.h"
+#include "svg_runtime_selection.h"
 
 #include <QBuffer>
 #include <QClipboard>
@@ -42,15 +43,28 @@ QSize svgClipboardSize(QSizeF intrinsic) {
 }
 
 namespace {
-QImage rasterizeClipboardSvg(const SvgClipboardSource& source) {
+QImage rasterizeClipboardSvg(const SvgClipboardSource& source, const std::atomic_bool& cancelled) {
   const auto size = svgClipboardSize(source.intrinsic_size);
   if (size.isEmpty()) {
     return {};
   }
   if (!source.local_images) {
-    const std::atomic_bool cancelled{false};
-    return HolonightImages::rasterizeSvg(source.bytes, {.bound = size, .outputBytes = kImageLimitBytes}, cancelled)
-        .image;
+    if (!source.runtime) {
+      return {};
+    }
+    QString diagnostic;
+    const auto client = source.runtime->client(diagnostic);
+    QBuffer captured;
+    captured.setData(source.bytes);
+    if (!client || !captured.open(QIODevice::ReadOnly)) {
+      return {};
+    }
+    auto reply = client->rasterizeSvg(captured, {.bound = size, .outputBytes = kImageLimitBytes}, cancelled);
+    if (reply.runtime != HolonightImages::RuntimeStatus::Success ||
+        reply.result->inspection.outcome != HolonightImages::Outcome::Success) {
+      return {};
+    }
+    return std::move(reply.result->image);
   }
   QSvgRenderer renderer;
   renderer.setOptions(QtSvg::DisableAnimations);
@@ -77,7 +91,7 @@ ClipboardController::ClipboardController(Prepare prepare, QObject* parent)
   thread_.start();
 }
 ClipboardController::~ClipboardController() {
-  thread_.quit();
+  shutdown();
   thread_.wait();
 }
 void ClipboardController::copyImage(const QImage& image, int orientation, const QString& fileName) {
@@ -87,7 +101,8 @@ void ClipboardController::copyImage(const QImage& image, int orientation, const 
   prepareCopy([image] { return image; }, orientation, fileName);
 }
 void ClipboardController::copySvg(SvgClipboardSource source, int orientation, const QString& fileName) {
-  prepareCopy([source = std::move(source)] { return rasterizeClipboardSvg(source); }, orientation, fileName);
+  prepareCopy([this, source = std::move(source)] { return rasterizeClipboardSvg(source, stopping_); }, orientation,
+              fileName);
 }
 void ClipboardController::prepareCopy(std::function<QImage()> source, int orientation, const QString& fileName) {
   if (busy_ || stopping_) {

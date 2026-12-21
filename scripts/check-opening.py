@@ -22,6 +22,11 @@ for name, data in [('фото space.png', png), ('фото space.jpg', jpeg), ('
                    ('sample.webp', FORMATS['webp']), ('percent % фото.png', png), ('frame:1.png', png)]:
     (fixtures / name).write_bytes(data)
 environment = dict(os.environ, QT_QPA_PLATFORM='offscreen', QSG_RHI_BACKEND='software', LC_ALL='C')
+legacy = '--experimental-isolated-svg'
+help_text = subprocess.check_output([str(binary), legacy, '--help'], env=environment, timeout=5)
+if legacy.encode() in help_text:
+    raise SystemExit('Legacy SVG option must be hidden')
+(fixtures / 'sample.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>')
 for arguments in [['one.png', 'two.png'], ['https://example.org/a.png'], ['file://host/a.png'], ['missing:1.png'],
                   [(fixtures / 'frame:1.png').as_uri() + '?query'],
                   [(fixtures / 'frame:1.png').as_uri() + '#fragment']]:
@@ -30,7 +35,7 @@ for arguments in [['one.png', 'two.png'], ['https://example.org/a.png'], ['file:
         raise SystemExit(f'CLI rejection failed: {arguments}: {result.stderr!r}')
 
 cases = [(name, name in ['missing.png', 'corrupt.png']) for name in
-         ['фото space.png', 'фото space.jpg', '-dash.png', 'sample.bmp', 'sample.webp',
+         ['sample.svg', 'фото space.png', 'фото space.jpg', '-dash.png', 'sample.bmp', 'sample.webp',
           'percent % фото.png', 'missing.png', 'corrupt.png', 'frame:1.png', './frame:1.png']]
 cases += [(str(fixtures / 'frame:1.png'), False), ((fixtures / 'frame:1.png').as_uri(), False),
           ((fixtures / 'percent % фото.png').as_uri(), False), ('./missing:1.png', True),
@@ -57,4 +62,4 @@ for index, (name, expected_error) in enumerate(cases):
         raise SystemExit(f'Expected missing-file error for {name}: {errors!r}')
     if any(message in errors for message in [b'failed to load', b'is not installed', b'ReferenceError', b'TypeError']):
         raise SystemExit(f'Runtime import/binding error for {name}: {errors!r}')
-print(f'CLI PNG/JPEG/BMP/WebP, Unicode/spaces, dash, rejection and recoverable errors passed: {fixtures}')
+print(f'CLI SVG/PNG/JPEG/BMP/WebP, Unicode/spaces, dash, rejection and recoverable errors passed: {fixtures}')
