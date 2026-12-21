@@ -9,8 +9,6 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMimeData>
-#include <QPainter>
-#include <QSvgRenderer>
 
 #include <HolonightFileBrowser/preview/image_limits.h>
 #include <algorithm>
@@ -48,37 +46,25 @@ QImage rasterizeClipboardSvg(const SvgClipboardSource& source, const std::atomic
   if (size.isEmpty()) {
     return {};
   }
-  if (!source.local_images) {
-    if (!source.runtime) {
-      return {};
-    }
-    QString diagnostic;
-    const auto client = source.runtime->client(diagnostic);
-    QBuffer captured;
-    captured.setData(source.bytes);
-    if (!client || !captured.open(QIODevice::ReadOnly)) {
-      return {};
-    }
-    auto reply = client->rasterizeSvg(captured, {.bound = size, .outputBytes = kImageLimitBytes}, cancelled);
-    if (reply.runtime != HolonightImages::RuntimeStatus::Success ||
-        reply.result->inspection.outcome != HolonightImages::Outcome::Success) {
-      return {};
-    }
-    return std::move(reply.result->image);
-  }
-  QSvgRenderer renderer;
-  renderer.setOptions(QtSvg::DisableAnimations);
-  if (!renderer.load(source.local_path)) {
+  if (!source.source || !source.runtime) {
     return {};
   }
-  QImage image(size, QImage::Format_ARGB32_Premultiplied);
-  if (image.isNull()) {
+  QString diagnostic;
+  const auto client = source.runtime->client(diagnostic);
+  QBuffer captured;
+  captured.setData(source.source->bytes);
+  if (!client || !captured.open(QIODevice::ReadOnly)) {
     return {};
   }
-  image.fill(Qt::transparent);
-  QPainter painter(&image);
-  renderer.render(&painter, image.rect());
-  return image;
+  const HolonightImages::IsolatedSvgRenderOptions options{.bound = size, .outputBytes = kImageLimitBytes};
+  const auto& resources = source.source->resources;
+  auto reply = resources.isEmpty() ? client->rasterizeSvg(captured, options, cancelled)
+                                   : client->rasterizeLinkedSvg(captured, resources, options, cancelled);
+  if (reply.runtime != HolonightImages::RuntimeStatus::Success ||
+      reply.result->inspection.outcome != HolonightImages::Outcome::Success) {
+    return {};
+  }
+  return std::move(reply.result->image);
 }
 }  // namespace
 

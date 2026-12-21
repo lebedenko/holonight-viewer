@@ -15,6 +15,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSet>
+#include <QSvgRenderer>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -26,6 +27,7 @@
 #include <unistd.h>
 
 struct ViewportTestAccess {
+  static QTransform transform(const ImageCanvas& canvas) { return canvas.documentToCanvas(); }
   static bool currentFramePainted(const ImageCanvas& canvas) {
     return !canvas.viewport_frame_.isNull() && canvas.painted_viewport_revision_ == canvas.viewport_revision_;
   }
@@ -57,18 +59,15 @@ QImage paintCanvas(ImageCanvas& canvas, QSize size, qreal scale) {
 }
 
 QImage paintDirect(const ImageCanvas& canvas, QSvgRenderer& renderer, QSizeF documentSize, qreal scale) {
-  ImageCanvas direct;
-  direct.setSize(canvas.size());
-  direct.setDisplayPixelRatio(scale);
-  direct.setSvgSize(documentSize);
-  direct.setSvgRenderer(&renderer);
-  direct.setOrientation(canvas.orientation());
-  if (!canvas.fitting()) {
-    const auto anchor = direct.imageRect().center();
-    direct.zoom(canvas.magnification() / direct.magnification(), anchor);
-    direct.pan(canvas.imageRect().topLeft() - direct.imageRect().topLeft());
-  }
-  return paintCanvas(direct, ViewportTestAccess::frame(canvas).size(), scale);
+  QImage pixels(ViewportTestAccess::frame(canvas).size(), QImage::Format_ARGB32_Premultiplied);
+  pixels.fill(Qt::transparent);
+  QPainter painter(&pixels);
+  painter.scale(scale, scale);
+  painter.setClipRect(canvas.boundingRect());
+  painter.setRenderHint(QPainter::SmoothPixmapTransform, canvas.magnification() < 1);
+  painter.setTransform(ViewportTestAccess::transform(canvas), true);
+  renderer.render(&painter, QRectF({}, documentSize));
+  return pixels;
 }
 
 void comparePixels(ImageCanvas& canvas, QSvgRenderer& renderer, QSizeF documentSize, qreal scale, const char* state) {
@@ -133,27 +132,28 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
   ASSERT_TRUE(pixel.save(directory.filePath("pixel.png")));
   const std::atomic_bool cancelled{false};
   const auto unavailable = decodeImageWithRuntime(url, cancelled, {.directory = "/missing-runtime"});
-  EXPECT_TRUE(unavailable.svg_data.isEmpty());
+  EXPECT_FALSE(unavailable.svg_data);
   EXPECT_EQ(unavailable.runtime, HolonightImages::RuntimeStatus::Unavailable);
   ASSERT_TRUE(writeSvg(directory.filePath("manifest.json"), "{}").isLocalFile());
   const auto invalid = decodeImageWithRuntime(url, cancelled, {.directory = directory.path()});
   EXPECT_NE(invalid.runtime, HolonightImages::RuntimeStatus::Success);
-  EXPECT_TRUE(invalid.svg_data.isEmpty());
+  EXPECT_FALSE(invalid.svg_data);
   SvgRuntimeSelection currentRuntime(viewer_test::imageRuntime.directory);
   const auto isolated = decodeImageWithRuntime(url, cancelled, viewer_test::imageRuntime, &currentRuntime);
   ASSERT_EQ(isolated.runtime, HolonightImages::RuntimeStatus::Success) << qPrintable(isolated.error);
   const auto bytes = SvgViewportFixtures::fixtures()[0].bytes;
   const auto direct =
       HolonightImages::rasterizeSvg(bytes, {.bound = QSize(256, 256), .outputBytes = 256 * 256 * 4}, cancelled);
-  EXPECT_FALSE(isolated.svg_local_images);
-  EXPECT_EQ(isolated.svg_data, bytes);
+  ASSERT_TRUE(isolated.svg_data);
+  EXPECT_TRUE(isolated.svg_data->resources.isEmpty());
+  EXPECT_EQ(isolated.svg_data->bytes, bytes);
   EXPECT_EQ(isolated.svg_size, direct.inspection.facts.documentSize);
   EXPECT_EQ(isolated.svg_preview, direct.image.convertToFormat(isolated.svg_preview.format()));
   const auto linked = decodeImageWithRuntime(local, cancelled, viewer_test::imageRuntime, &currentRuntime);
-  EXPECT_TRUE(linked.svg_local_images) << qPrintable(linked.error);
+  ASSERT_TRUE(linked.svg_data && linked.svg_data->resources.contains("pixel.png")) << qPrintable(linked.error);
   const auto rejected = decodeImageWithRuntime(remote, cancelled, viewer_test::imageRuntime, &currentRuntime);
   EXPECT_FALSE(rejected.error.isEmpty());
-  EXPECT_TRUE(rejected.svg_data.isEmpty());
+  EXPECT_FALSE(rejected.svg_data);
   if (const auto older = qEnvironmentVariable("VIEWER_OLDER_SVG_RUNTIME"); !older.isEmpty()) {
     ImageDocument document({.directory = older});
     QQmlApplicationEngine engine;
@@ -161,6 +161,9 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
     engine.loadFromModule("HolonightViewer", "Main");
     ASSERT_EQ(engine.rootObjects().size(), 1);
     SvgRuntimeSelection olderRuntime(older);
+    const auto incompatible = decodeImageWithRuntime(local, cancelled, {.directory = older}, &olderRuntime);
+    EXPECT_EQ(incompatible.runtime, HolonightImages::RuntimeStatus::Unavailable);
+    EXPECT_FALSE(incompatible.svg_data);
     const auto preview = decodeImageWithRuntime(url, cancelled, {.directory = older}, &olderRuntime);
     ASSERT_FALSE(preview.svg_preview.isNull()) << qPrintable(preview.error);
     document.open({url});
@@ -169,7 +172,8 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
   }
 }
 
-TEST(IsolatedViewport, RealWindowAcceptance) {
+namespace {
+void windowAcceptance(bool linked) {
   ASSERT_TRUE(viewer_test::explicitRuntime);
   ASSERT_EQ(qgetenv("QSG_RENDER_LOOP"), "basic");
   QTemporaryDir directory;
@@ -210,22 +214,40 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
     EXPECT_GE(swapped, 0) << qPrintable(document.error());
     return static_cast<double>(swapped) / 1e6;
   };
-  const auto fixtures = SvgViewportFixtures::fixtures();
+  auto fixtures = SvgViewportFixtures::fixtures();
+  if (linked) {
+    for (int i = 0; i < 8; ++i) {
+      QImage tile(512, 256, QImage::Format_ARGB32);
+      tile.fill(QColor(20 * i, 100, 230, 180));
+      QPainter painter(&tile);
+      painter.fillRect(150, 40, 210, 150, QColor(235, 30, 70, 190));
+      painter.end();
+      ASSERT_TRUE(tile.save(directory.filePath(QString("tile%1.png").arg(i))));
+    }
+    for (int i = 0; i < 3; ++i) {
+      QByteArray xml = "<svg xmlns='http://www.w3.org/2000/svg' width='631.5' height='397.25'>";
+      for (int n = 0; n < (i == 0 ? 1 : 8); ++n) {
+        xml += "<image width='600' height='300' x='" + QByteArray::number(n * 4) + "' y='40' href='tile" +
+               QByteArray::number(i == 2 ? n : 0) + ".png'/>";
+      }
+      fixtures.at(i) = {std::array{"simple", "repeated", "multi"}.at(i), xml + "</svg>"};
+    }
+  }
   QUrl previous;
   for (const auto& fixture : fixtures) {
     SCOPED_TRACE(fixture.name.constData());
     const auto url = writeSvg(directory.filePath(QString::fromLatin1(fixture.name) + ".svg"), fixture.bytes);
     QSvgRenderer direct;
     direct.setOptions(QtSvg::DisableAnimations);
-    ASSERT_TRUE(direct.load(fixture.bytes));
-    std::array<std::vector<double>, 3> samples;
+    ASSERT_TRUE(direct.load(url.toLocalFile()));
+    std::array<std::vector<double>, 4> samples;
     for (int trial = 0; trial < 20; ++trial) {
       window->resize(800, 560);
       const auto open = frame([&] { document.open({url}); });
       ASSERT_GE(open, 0);
       samples[0].push_back(open);
       if (previous.isEmpty() && trial == 0) {
-        RecordProperty("first_open_ms", QString::number(open, 'f', 2).toStdString());
+        testing::Test::RecordProperty("first_open_ms", QString::number(open, 'f', 2).toStdString());
       }
       if (trial == 0) {
         comparePixels(*canvas, direct, document.svgSize(), scale, "fit pixels");
@@ -233,9 +255,19 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
       const auto zoom = frame([&] { canvas->zoom(100, canvas->imageRect().center()); });
       ASSERT_GE(zoom, 0);
       samples[1].push_back(zoom);
+      if (trial == 0) comparePixels(*canvas, direct, document.svgSize(), scale, "32x pixels");
       const auto pan = frame([&] { canvas->pan({61, -37}); });
       ASSERT_GE(pan, 0);
       samples[2].push_back(pan);
+      if (linked) {
+        QGuiApplication::clipboard()->clear();
+        QElapsedTimer copy;
+        copy.start();
+        document.copyImage();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+        samples[3].push_back(copy.nsecsElapsed() / 1e6);
+        ASSERT_TRUE(QGuiApplication::clipboard()->mimeData()->hasFormat("image/png"));
+      }
       if (trial == 0) {
         comparePixels(*canvas, direct, document.svgSize(), scale, "panned 32x pixels");
         ASSERT_GE(frame([&] { document.transform(1); }), 0);
@@ -246,11 +278,18 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
     }
     for (std::size_t i = 0; i < samples.size(); ++i) {
       auto& times = samples.at(i);
+      if (times.empty()) continue;
       std::ranges::sort(times);
       const auto p95 = times[18];
-      const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan"}.at(i) + "_p95_ms";
-      RecordProperty(key.constData(), QString::number(p95, 'f', 2).toStdString());
-      EXPECT_LE(p95, i == 0 ? 250 : 150) << key.constData();
+      const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan", "copy"}.at(i) + "_p95_ms";
+      auto medianKey = key;
+      medianKey.replace("p95", "median");
+      testing::Test::RecordProperty(medianKey.constData(),
+                                    QString::number((times[9] + times[10]) / 2, 'f', 2).toStdString());
+      testing::Test::RecordProperty(key.constData(), QString::number(p95, 'f', 2).toStdString());
+      if (!linked) {
+        EXPECT_LE(p95, i == 0 ? 250 : 150) << key.constData();
+      }
     }
     if (!previous.isEmpty()) {
       canvas->zoom(1.25, canvas->imageRect().center());
@@ -277,6 +316,10 @@ TEST(IsolatedViewport, RealWindowAcceptance) {
   EXPECT_FALSE(ViewportTestAccess::pending(*canvas));
   EXPECT_TRUE(QTest::qWaitFor([&] { return !ViewportTestAccess::busy(*canvas); }, 5000));
 }
+
+}  // namespace
+TEST(IsolatedViewport, RealWindowAcceptance) { windowAcceptance(false); }
+TEST(IsolatedViewport, LinkedWindowAcceptance) { windowAcceptance(true); }
 
 TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
   using namespace HolonightImages;
@@ -485,10 +528,101 @@ TEST(IsolatedViewport, RefreshesProtectedGenerationBetweenRequests) {
     EXPECT_FALSE(feedback->isVisible());
     EXPECT_TRUE(leased(second));
 
+    QImage tile(8, 4, QImage::Format_ARGB32);
+    tile.fill(Qt::cyan);
+    ASSERT_TRUE(tile.save(directory.filePath("linked.png")));
+    const auto linked = writeSvg(directory.filePath("linked.svg"),
+                                 "<svg width='8' height='4'><image width='8' height='4' href='linked.png'/></svg>");
+    ASSERT_TRUE(direct.load(linked.toLocalFile()));
+    ASSERT_TRUE(checkFrame([&] { document.open({linked}); }, "linked open on B"));
+    ASSERT_TRUE(QFile::remove(directory.filePath("linked.png")));
+    ASSERT_TRUE(fixture.command("first"));
+    clipboard->setText("previous");
+    document.copyImage();
+    ASSERT_TRUE(checkFrame(zoom, "linked rollback while copying"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+    EXPECT_EQ(QImage::fromData(clipboard->mimeData()->data("image/png"), "PNG").pixelColor(4, 2), QColor(Qt::cyan));
+    EXPECT_TRUE(leased(first));
+    EXPECT_FALSE(leased(second));
     EXPECT_TRUE(window->close());
   }
 
   EXPECT_FALSE(leased(first));
   EXPECT_FALSE(leased(second));
   EXPECT_TRUE((workerScopes() - scopesBefore).isEmpty());
+}
+
+TEST(IsolatedHost, LinkedSvgRetainsPixelsUntilExplicitReload) {
+  QTemporaryDir dir;
+  const auto path = dir.filePath("retained.png");
+  QImage tile(8, 4, QImage::Format_ARGB32);
+  tile.fill(Qt::red);
+  ASSERT_TRUE(tile.save(path));
+  const auto url = writeSvg(
+      dir.filePath("retained.svg"),
+      "<svg width='8.5' height='4.25' viewBox='0 0 8 4'><image href='retained.png' width='8' height='4'/></svg>");
+  ImageDocument document(viewer_test::imageRuntime);
+  ImageCanvas canvas;
+  canvas.setSize({200, 100});
+  canvas.setViewportDocument(&document);
+  const auto settled = [&] {
+    return QTest::qWaitFor([&] {
+      return document.state() == ImageDocument::Ready && !ViewportTestAccess::frame(canvas).isNull() &&
+             ViewportTestAccess::renderedRevision(canvas) == ViewportTestAccess::revision(canvas);
+    });
+  };
+  document.tryOpenPastedPath(url);
+  ASSERT_TRUE(settled()) << qPrintable(document.error());
+  ASSERT_EQ(document.svgSize(), QSizeF(8.5, 4.25));
+  const auto first = document.isolatedSvg();
+  const auto preview = document.previewImage();
+  ASSERT_EQ(preview.pixelColor(128, 64), QColor(Qt::red));
+  tile.fill(Qt::blue);
+  ASSERT_TRUE(tile.save(path));
+  canvas.zoom(2, canvas.imageRect().center());
+  ASSERT_TRUE(settled());
+  EXPECT_EQ(ViewportTestAccess::frame(canvas).pixelColor(100, 50), QColor(Qt::red));
+  EXPECT_EQ(document.previewImage(), preview);
+  document.refresh();
+  EXPECT_TRUE(ViewportTestAccess::frame(canvas).isNull());
+  ASSERT_TRUE(settled());
+  EXPECT_NE(first, document.isolatedSvg());
+  EXPECT_EQ(first->bytes, document.isolatedSvg()->bytes);
+  EXPECT_EQ(ViewportTestAccess::frame(canvas).pixelColor(100, 50), QColor(Qt::blue));
+  ASSERT_TRUE(QFile::remove(path));
+  ASSERT_TRUE(QFile::remove(url.toLocalFile()));
+  canvas.setOrientation(1);
+  ASSERT_TRUE(settled());
+  EXPECT_EQ(ViewportTestAccess::frame(canvas).pixelColor(100, 50), QColor(Qt::blue));
+  document.refresh();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Error; }));
+  EXPECT_FALSE(document.isolatedSvg());
+  EXPECT_TRUE(document.previewImage().isNull());
+  EXPECT_TRUE(ViewportTestAccess::frame(canvas).isNull());
+}
+
+TEST(IsolatedHost, LinkedSvgFormatsAndRejections) {
+  QTemporaryDir dir;
+  for (const auto* name : {"sample.jpg", "sample.bmp", "sample.png", "extended.webp", "compact.webp", "sample.gif",
+                           "sample.tif", "missing.png"}) {
+    SCOPED_TRACE(name);
+    if (QByteArray(name) != "missing.png") {
+      ASSERT_TRUE(QFile::copy(QStringLiteral(RELEASE_FIXTURE_DIR) + "/" + name, dir.filePath(name)));
+    }
+    const auto url =
+        writeSvg(dir.filePath("linked.svg"),
+                 QByteArray("<svg width='12' height='6'><image width='12' height='6' href='") + name + "'/></svg>");
+    const auto decoded = viewer_test::decode(url, false);
+    const bool supported = QStringList{"sample.jpg", "sample.bmp", "sample.png", "extended.webp"}.contains(name);
+    EXPECT_EQ(bool(decoded.svg_data), supported) << qPrintable(decoded.error);
+    EXPECT_EQ(!decoded.svg_preview.isNull(), supported);
+  }
+  for (const auto* markup :
+       {"<image href='https://example.org/a.png'/>", "<image href='../sample.png'/>", "<text>live</text>"}) {
+    const auto url = writeSvg(dir.filePath("mixed.svg"),
+                              QByteArray("<svg width='12' height='6'><image href='sample.png'/>") + markup + "</svg>");
+    const auto decoded = viewer_test::decode(url, false);
+    EXPECT_FALSE(decoded.svg_data);
+    EXPECT_TRUE(decoded.svg_preview.isNull());
+  }
 }

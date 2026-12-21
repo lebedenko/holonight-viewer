@@ -12,7 +12,6 @@
 #include <QImage>
 #include <QObject>
 #include <QSet>
-#include <QSvgRenderer>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
@@ -21,13 +20,6 @@
 #include <optional>
 
 QUrl commandLineUrl(const QString& argument);
-
-// Exposes QSvgRenderer as a property type to QML/qmllint without making it constructible there.
-struct QSvgRendererForeign {
-  Q_GADGET
-  QML_FOREIGN(QSvgRenderer)
-  QML_ANONYMOUS
-};
 
 // QObject owns identity and disables copying/moving.
 // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
@@ -54,8 +46,6 @@ class ImageDocument : public QObject {
   Q_PROPERTY(QString fileName READ fileName NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
   Q_PROPERTY(QImage image READ image NOTIFY imageChanged)
-  Q_PROPERTY(QSvgRenderer* svgRenderer READ svgRenderer NOTIFY changed)
-  Q_PROPERTY(QSizeF svgSize READ svgSize NOTIFY changed)
   Q_PROPERTY(QImage previewImage READ previewImage NOTIFY previewImageChanged)
   Q_PROPERTY(int position READ position NOTIFY changed)
   Q_PROPERTY(int count READ count NOTIFY changed)
@@ -114,12 +104,10 @@ class ImageDocument : public QObject {
   [[nodiscard]] QString fileName() const { return file_name_; }
   [[nodiscard]] QString error() const { return error_; }
   [[nodiscard]] QImage image() const { return image_; }
-  // Only SVGs with linked local images need a filename-relative GUI renderer.
-  [[nodiscard]] QSvgRenderer* svgRenderer() { return state_ == Ready && svg_local_images_ ? &svg_renderer_ : nullptr; }
   // Always a raster QImage: the decoded image for raster formats, or the worker-prepared bounded preview for SVG.
   [[nodiscard]] QImage previewImage() const { return image_.isNull() ? svg_preview_ : image_; }
-  [[nodiscard]] QByteArray isolatedSvg() const {
-    return state_ == Ready && !svg_local_images_ && !stopping_ ? svg_data_ : QByteArray{};
+  [[nodiscard]] HolonightFileBrowser::SvgSourcePtr isolatedSvg() const {
+    return state_ == Ready && !stopping_ ? svg_data_ : nullptr;
   }
   void failIsolatedSvg(const QString& error);
   [[nodiscard]] QSizeF svgSize() const { return svg_size_; }
@@ -164,7 +152,7 @@ class ImageDocument : public QObject {
   using Request = ImageLoader::Request;
   bool commitPastedPath(const Request& request, const DecodeResult& result);
   void complete(const Request& request, DecodeResult result);
-  void applyDecoded(const Request& request, DecodeResult result);
+  void applyDecoded(DecodeResult result);
   void select(const QUrl& url);
   void navigate(int direction);
   void maybePrefetch();
@@ -191,9 +179,7 @@ class ImageDocument : public QObject {
   QString error_;
   QImage image_;
   QImage svg_preview_;
-  QByteArray svg_data_;
+  HolonightFileBrowser::SvgSourcePtr svg_data_;
   QSizeF svg_size_;
-  bool svg_local_images_ = false;
   std::shared_ptr<SvgRuntimeSelection> svg_runtime_;
-  QSvgRenderer svg_renderer_;
 };

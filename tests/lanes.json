@@ -78,9 +78,7 @@
     "GridScan.CtrlGDuringAScanShowsBusyThenTheOpenFileIsSelected",
     "GridScan.CtrlRInGridShowsBusyUntilTheScanCompletes",
     "GridSelectionController.NullAndDestroyedDocumentsDisableCommands",
-    "ImageCanvas.DualModeSvgPaintTakesTheVectorBranch",
     "ImageCanvas.PhysicalPixelsAlphaAndBoundedPainting",
-    "ImageCanvas.SvgDefaultViewportAndFractionalDocumentSizeDriveLayout",
     "ImageInformationFormat.AbbreviatesOnlyPathsInsideHome",
     "ImageInformationFormat.EmptyMetadataOmitsAllSections",
     "ImageInformationFormat.JoinsOnlyNonEmptyParts",
@@ -214,6 +212,7 @@
     "WindowKeyRouter.MouseButtonsEmitOncePerPressAndLeaveOtherButtonsAlone"
   ],
   "host": [
+    "ImageCanvas.CapturedSvgPaintAndFractionalLayout",
     "AnimationController.ThreadedPlaybackOfARealGifThenStopAndShutdown",
     "AnimationController.TruncatedRealGifKeepsTheDisplayedFrame",
     "Accessibility.ImageInformationPopup",
@@ -324,6 +323,8 @@
     "ImageInformationProperties.NonLocalDocumentHasNoDetailsOrSections",
     "IsolatedHost.CustomProfileRejectedWithoutDroppingOrConverting",
     "IsolatedHost.NamedAndUntaggedColorsAndAlpha",
+    "IsolatedHost.LinkedSvgRetainsPixelsUntilExplicitReload",
+    "IsolatedHost.LinkedSvgFormatsAndRejections",
     "IsolatedHost.SvgClipboardMatchesCapturedReferenceAndStopsOnShutdown",
     "MenuLayout.FramelessSequencesFollowLabelTypographyAndState",
     "MenuLayout.KeyboardNavigationSkipsSeparators",
@@ -407,6 +408,7 @@
     "MenuLayout.SeparatorsRenderAsPhysicalHairlines"
   ],
   "performance": [
+    "IsolatedViewport.LinkedWindowAcceptance",
     "IsolatedViewport.RealWindowAcceptance",
     "ReleasePerformance.AnimatedGifFrameSwap",
     "ReleasePerformance.AnimatedGifScanNeverBlocksTheGui",

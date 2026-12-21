@@ -9,7 +9,6 @@
 #include <QQuickWindow>
 #include <QtMath>
 
-#include <HolonightFileBrowser/preview/svg_helper.h>
 #include <algorithm>
 #include <cmath>
 
@@ -53,16 +52,15 @@ void ImageCanvas::setViewportDocument(ImageDocument* document) {
 }
 
 void ImageCanvas::syncViewportDocument() {
-  auto source = viewport_document_ != nullptr ? viewport_document_->isolatedSvg() : QByteArray{};
+  auto source = viewport_document_ != nullptr ? viewport_document_->isolatedSvg() : nullptr;
   if (source == viewport_source_) {
     return;
   }
   ++generation_;
   viewport_source_ = std::move(source);
   viewport_frame_ = {};
-  if (viewport_source_.isEmpty()) {
-    content_size_ =
-        svg_renderer_ != nullptr && svg_renderer_->isValid() ? svgIntrinsicSize(*svg_renderer_) : QSizeF(image_.size());
+  if (!viewport_source_) {
+    content_size_ = QSizeF(image_.size());
   } else {
     content_size_ = viewport_document_->svgSize();
   }
@@ -77,7 +75,7 @@ void ImageCanvas::requestViewport(int delay) {
   ++viewport_revision_;
   viewport_cancelled_.store(true);
   viewport_timer_.stop();
-  viewport_pending_ = !viewport_source_.isEmpty() && view_.valid() && isVisible();
+  viewport_pending_ = viewport_source_ && view_.valid() && isVisible();
   if (viewport_pending_) {
     viewport_timer_.start(delay);
   }
@@ -113,7 +111,7 @@ void ImageCanvas::launchViewport() {
   viewport_thread_ = QThread::create([source = viewport_source_, runtime = viewport_document_->svg_runtime_, viewport,
                                       transform, reply, cancel = &viewport_cancelled_] {
     QBuffer bytes;
-    bytes.setData(source);
+    bytes.setData(source->bytes);
     bytes.open(QIODevice::ReadOnly);
     QString diagnostic;
     const auto client = runtime->client(diagnostic);
@@ -122,7 +120,9 @@ void ImageCanvas::launchViewport() {
       reply->diagnostic = std::move(diagnostic);
       return;
     }
-    *reply = client->rasterizeSvgViewport(bytes, {.bound = viewport}, transform, *cancel);
+    *reply = !source->resources.isEmpty()
+                 ? client->rasterizeLinkedSvgViewport(bytes, source->resources, {.bound = viewport}, transform, *cancel)
+                 : client->rasterizeSvgViewport(bytes, {.bound = viewport}, transform, *cancel);
     if (reply->runtime == HolonightImages::RuntimeStatus::CleanupFailure) {
       viewportCleanupFailed().store(true);
     }
@@ -132,7 +132,7 @@ void ImageCanvas::launchViewport() {
     viewport_thread_->deleteLater();
     viewport_thread_ = nullptr;
     using HolonightImages::RuntimeStatus;
-    if (reply->runtime == RuntimeStatus::CleanupFailure && !viewport_source_.isEmpty()) {
+    if (reply->runtime == RuntimeStatus::CleanupFailure && viewport_source_) {
       viewport_document_->failIsolatedSvg(HolonightFileBrowser::imageRuntimeError(reply->runtime));
     } else if (generation == generation_ && revision == viewport_revision_) {
       if (reply->runtime != RuntimeStatus::Success) {
@@ -164,18 +164,18 @@ bool ImageCanvas::eventFilter(QObject* watched, QEvent* event) {
   return false;
 }
 void ImageCanvas::refresh() {
-  if (!viewport_source_.isEmpty()) {
+  if (viewport_source_) {
     requestViewport();
   }
   update();
   emit viewChanged();
 }
 void ImageCanvas::setImage(const QImage& image) {
-  if (svg_renderer_ == nullptr && image_.cacheKey() == image.cacheKey()) {
+  if (image_.cacheKey() == image.cacheKey()) {
     return;
   }
   // Documents clear before setting new content; same-sized raster updates are playback frames.
-  if (svg_renderer_ == nullptr && !image_.isNull() && !image.isNull() && image_.size() == image.size()) {
+  if (!image_.isNull() && !image.isNull() && image_.size() == image.size()) {
     image_ = image;
     update();
     emit imageChanged();
@@ -183,41 +183,10 @@ void ImageCanvas::setImage(const QImage& image) {
   }
   ++generation_;
   image_ = image;
-  svg_renderer_ = nullptr;
-  content_size_ = viewport_source_.isEmpty() ? QSizeF(image.size()) : viewport_document_->svgSize();
+  content_size_ = !viewport_source_ ? QSizeF(image.size()) : viewport_document_->svgSize();
   view_.setImage((orientation_ & 1) != 0 ? content_size_.transposed() : content_size_);
   refresh();
   emit contentReset();
-  emit imageChanged();
-}
-void ImageCanvas::setSvgRenderer(QSvgRenderer* renderer) {
-  if (svg_renderer_ == renderer) {
-    return;
-  }
-  ++generation_;
-  svg_renderer_ = renderer;
-  image_ = {};
-  content_size_ = viewport_source_.isEmpty() ? QSizeF{} : viewport_document_->svgSize();
-  if (renderer != nullptr && renderer->isValid()) {
-    content_size_ = svg_size_.isEmpty() ? svgIntrinsicSize(*renderer) : svg_size_;
-  }
-  view_.setImage((orientation_ & 1) != 0 ? content_size_.transposed() : content_size_);
-  refresh();
-  emit contentReset();
-  emit imageChanged();
-}
-void ImageCanvas::setSvgSize(QSizeF size) {
-  if (svg_size_ == size) {
-    return;
-  }
-  svg_size_ = size;
-  if (svg_renderer_ != nullptr && svg_renderer_->isValid()) {
-    ++generation_;
-    content_size_ = size.isEmpty() ? svgIntrinsicSize(*svg_renderer_) : size;
-    view_.setImage((orientation_ & 1) != 0 ? content_size_.transposed() : content_size_);
-    refresh();
-    emit contentReset();
-  }
   emit imageChanged();
 }
 void ImageCanvas::replaceFrame(const QImage& frame) { setImage(frame); }
@@ -225,7 +194,7 @@ void ImageCanvas::setOrientation(int orientation) {
   if (orientation < 0 || orientation > 7) {
     return;
   }
-  if (orientation_ == orientation && !viewport_source_.isEmpty()) {
+  if (orientation_ == orientation && viewport_source_) {
     return;
   }
   orientation_ = orientation;
@@ -291,7 +260,7 @@ void ImageCanvas::paint(QPainter* painter) {
   if (!view_.valid()) {
     return;
   }
-  if (!viewport_source_.isEmpty()) {
+  if (viewport_source_) {
     if (!viewport_frame_.isNull()) {
       painter->setClipRect(boundingRect());
       if (frame_revision_ == viewport_revision_) {
@@ -317,15 +286,8 @@ void ImageCanvas::paint(QPainter* painter) {
   painter->translate(destination.topLeft());
   painter->scale(view_.scale(), view_.scale());
   painter->setTransform(mapping, true);
-  // Dual-mode paint (REQ-NF-003): raster formats rasterize once at decode time and are blitted every frame; SVG
-  // has no raster form to blit and is painted as vector geometry directly under the current transform, so it
-  // stays crisp at any zoom instead of resampling a fixed-resolution QImage.
-  if (svg_renderer_ != nullptr && svg_renderer_->isValid()) {
-    svg_renderer_->render(painter, QRectF(QPointF(0, 0), content_size_));
-  } else {
-    const auto decodedSource = mapping.inverted().mapRect(source);
-    painter->drawImage(decodedSource, image_, decodedSource);
-  }
+  const auto decodedSource = mapping.inverted().mapRect(source);
+  painter->drawImage(decodedSource, image_, decodedSource);
   markPainted();
 }
 
@@ -335,8 +297,7 @@ void ImageCanvas::markPainted() {
     QMetaObject::invokeMethod(
         this,
         [this, generation = generation_] {
-          if (generation == generation_ && (!viewport_frame_.isNull() || !image_.isNull() ||
-                                            (svg_renderer_ != nullptr && svg_renderer_->isValid()))) {
+          if (generation == generation_ && (!viewport_frame_.isNull() || !image_.isNull())) {
             emit firstRendered();
           }
         },

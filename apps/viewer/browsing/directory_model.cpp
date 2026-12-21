@@ -27,7 +27,7 @@ DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& canc
   for (const auto& format : viewerImageSuffixes()) {
     suffixes.insert(format.toCaseFolded());
   }
-  // SVG decodes via QSvgRenderer, not QImageReader, so it is listed unconditionally here.
+  // SVG support is independent of the QImageReader plugins.
   suffixes.insert(QStringLiteral("svg"));
   const auto selectedPath = HolonightFileBrowser::nativePath(explicitUrl);
   const auto folder = selectedPath.left(std::max<qsizetype>(1, selectedPath.lastIndexOf('/')));

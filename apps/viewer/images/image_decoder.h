@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include <HolonightFileBrowser/preview/runtime_options.h>
+#include <HolonightFileBrowser/preview/svg_source_capture.h>
 #include <atomic>
 #include <functional>
 #include <optional>
@@ -15,10 +16,9 @@ struct DecodeResult {
   QImage image;
   QString error;
   ImageInformation information;
-  QByteArray svg_data;  // Non-empty only for a successfully validated SVG.
+  HolonightFileBrowser::SvgSourcePtr svg_data;
   std::optional<HolonightImages::Outcome> outcome = std::nullopt;
   QSizeF svg_size = {};
-  bool svg_local_images = false;
   QImage svg_preview = {};
   HolonightImages::RuntimeStatus runtime = HolonightImages::RuntimeStatus::Success;
 };

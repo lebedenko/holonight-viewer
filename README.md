@@ -79,7 +79,7 @@ opens when present; a missing `frame:1.png` is rejected as a URL, while
 `./frame:1.png` reports the normal missing-file error. `--help` and `--version` are
 supported.
 
-Viewer uses the Images sandbox for self-contained SVGs, including the
+Viewer uses the Images sandbox for self-contained and linked SVGs, including the
 information preview, canvas and Copy Image. Use `--image-runtime DIRECTORY`
 to select a staged bundle. The canvas requires SVG protocol 2 and
 `svgViewport: 1`. An older bundle may produce a preview before Viewer reports
@@ -302,9 +302,9 @@ file, or on the same position when that file is gone.
 **Copy Image** captures the image and orientation when invoked, ignoring zoom and pan,
 and publishes it as `image/png`. SVG copying rasterizes at intrinsic dimensions,
 rounded to positive pixels and proportionally reduced when needed to meet the
-decoded-image limits. Transparency and orientation are preserved. Self-contained
-SVG bytes are captured at invocation; linked local resources are read by the worker
-during preparation. Copy failure preserves the previous clipboard.
+decoded-image limits. Transparency and orientation are preserved. SVG copying
+uses the document and linked images captured at open time,
+even if the originals disappear or you navigate away. Copy failure preserves the previous clipboard.
 **Copy Path** copies the absolute path and remains
 available during loading and errors. Both commands pause while a copy is being
 prepared; browsing and inspection remain available. Feedback names the copied file,
@@ -344,8 +344,15 @@ over the viewBox. SVGs carry no EXIF and bypass the decode cache. Images
 renders the information preview within 256 × 256 pixels and redraws the
 visible region from the captured source at the current display scale.
 The viewport is limited to 16,384 physical pixels per side and 256 MiB of
-pixel data. Only SVGs classified as linking local images use filename-relative
-rendering in Viewer. Remote and mixed unsupported references are rejected.
+pixel data. Linked SVGs require `svgLinkedResources: 1` in the Images runtime.
+Viewer captures eligible static PNG, JPEG, BMP and WebP files from the SVG's
+directory or its descendants. Zooming, rotating and copying reuse the captured
+bytes. Reload the document to pick up changes to linked images.
+
+The combined input limit is 256 MiB with up to 256 references. Linked SVGs
+with live text, GIF, TIFF, nested SVG or unsupported compact WebP files cannot
+be displayed. Remote references, traversal, symlinks and mount crossings are
+rejected. See [linked SVG documents](docs/sdd/linked-svg/DESIGN.md).
 See [shared SVG support](docs/sdd/shared-svg-support/SPEC.md). `.svgz` (gzip-compressed) and animated
 (SMIL/CSS) SVG are not supported — only the static markup renders.
 
@@ -547,7 +554,7 @@ Performance acceptance requires explicit user review of the measured tradeoffs.
   frames with one frame of look-ahead. The canvas swaps frames in place, preserving
   zoom, pan and fit. Replay uses the captured GIF bytes, and Viewer learns the
   frame count when decoding reaches the end.
-- **Self-contained SVG** uses a viewport-sized frame. During zoom or pan,
+- **SVG** uses a viewport-sized frame. During zoom or pan,
   Viewer transforms the last frame until the new one arrives. The size of
   the full zoomed document does not determine the frame allocation.
 - **Memory beyond the bounds:** decoding/conversion and canvas textures add temporary

@@ -8,7 +8,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStringList>
-#include <QSvgRenderer>
 
 #include <utility>
 
@@ -88,7 +87,7 @@ QStringList ImageDocument::nameFilters() {
   for (const auto& format : viewerImageSuffixes()) {
     patterns.append("*." + format);
   }
-  // SVG decodes via QSvgRenderer, not QImageReader, so it is listed unconditionally here.
+  // SVG support is independent of the QImageReader plugins.
   patterns.append(QStringLiteral("*.svg"));
   patterns.sort();
   patterns.removeDuplicates();
@@ -114,7 +113,7 @@ void ImageDocument::open(const QList<QUrl>& urls) {
     selected_url_ = QUrl{};
     image_ = {};
     svg_preview_ = {};
-    svg_data_.clear();
+    svg_data_.reset();
     svg_size_ = {};
     file_name_.clear();
     state_ = Error;
@@ -163,7 +162,7 @@ void ImageDocument::select(const QUrl& url) {
   selected_index_ = directory_.indexOf(url);
   image_ = {};
   svg_preview_ = {};
-  svg_data_.clear();
+  svg_data_.reset();
   svg_size_ = {};
   error_.clear();
   file_name_ = url.fileName();
@@ -212,14 +211,11 @@ void ImageDocument::refresh() {
 }
 
 bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult& result) {
-  bool valid = request.request_id == request_id_ && result.runtime == HolonightImages::RuntimeStatus::Success &&
-               result.error.isEmpty() && (!result.outcome || *result.outcome == HolonightImages::Outcome::Success) &&
-               (!result.image.isNull() || !result.svg_data.isEmpty());
-  if (valid && result.svg_local_images) {
-    QSvgRenderer validation;
-    validation.setOptions(QtSvg::DisableAnimations);
-    valid = validation.load(request.url.toLocalFile());
-  }
+  const bool valid = request.request_id == request_id_ && result.runtime == HolonightImages::RuntimeStatus::Success &&
+                     result.error.isEmpty() &&
+                     (!result.outcome || *result.outcome == HolonightImages::Outcome::Success) &&
+                     (!result.image.isNull() || result.svg_data);
+
   if (!valid) {
     return false;
   }
@@ -234,7 +230,7 @@ bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult&
   information_ = {};
   image_ = {};
   svg_preview_ = {};
-  svg_data_.clear();
+  svg_data_.reset();
   svg_size_ = {};
   error_.clear();
   state_ = Loading;
@@ -248,25 +244,20 @@ bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult&
   return true;
 }
 
-void ImageDocument::applyDecoded(const Request& request, DecodeResult result) {
+void ImageDocument::applyDecoded(DecodeResult result) {
   information_ = std::move(result.information);
   image_ = std::move(result.image);
   svg_preview_ = std::move(result.svg_preview);
   svg_data_ = std::move(result.svg_data);
   svg_size_ = result.svg_size;
-  svg_local_images_ = result.svg_local_images;
-  svg_renderer_.setOptions(QtSvg::DisableAnimations);
+
   if (result.runtime != HolonightImages::RuntimeStatus::Success) {
     error_ = HolonightFileBrowser::imageRuntimeError(result.runtime);
   } else {
     error_ = result.outcome ? rasterError(*result.outcome) : std::move(result.error);
   }
-  if (error_.isEmpty() && svg_local_images_ && !svg_renderer_.load(request.url.toLocalFile())) {
-    svg_data_.clear();
-    svg_size_ = {};
-    error_ = tr("The SVG file is damaged or could not be parsed.");
-  }
-  state_ = (image_.isNull() && svg_data_.isEmpty()) ? Error : Ready;
+
+  state_ = (image_.isNull() && !svg_data_) ? Error : Ready;
   if (state_ == Error && error_.isEmpty()) {
     error_ = tr("The image could not be decoded.");
   }
@@ -294,7 +285,7 @@ void ImageDocument::complete(const Request& request, DecodeResult result) {
       (request.request_id == request_id_ || (request.kind != ImageLoader::Kind::Tentative && state_ == Loading &&
                                              selected_url_ == request.url && !loader_.hasPendingForeground())) &&
       result.outcome != HolonightImages::Outcome::Cancelled) {
-    applyDecoded(request, std::move(result));
+    applyDecoded(std::move(result));
   }
   if (request.kind == ImageLoader::Kind::Tentative) {
     directory_.scan(selected_url_);
@@ -325,12 +316,12 @@ void ImageDocument::participantFinished(ShutdownParticipant participant) {
 }
 
 void ImageDocument::failIsolatedSvg(const QString& error) {
-  if (isolatedSvg().isEmpty()) {
+  if (!isolatedSvg()) {
     return;
   }
   error_ = error;
   state_ = Error;
-  svg_data_.clear();
+  svg_data_.reset();
   svg_preview_ = {};
   svg_size_ = {};
   emit openingFailed(file_name_, error_);
@@ -343,6 +334,7 @@ void ImageDocument::shutdown() {
     return;
   }
   stopping_ = true;
+  svg_data_.reset();
   ++request_id_;
   emit shutdownStarted();
   pending_shutdown_ = {
@@ -378,10 +370,8 @@ void ImageDocument::copyImage() {
     if (information_.format == QLatin1String("SVG")) {
       clipboard_.copySvg(
           {
-              .bytes = svg_data_,
-              .local_path = localPath(),
+              .source = svg_data_,
               .intrinsic_size = svg_size_,
-              .local_images = svg_local_images_,
               .runtime = svg_runtime_,
           },
           orientation_, file_name_);

@@ -56,7 +56,6 @@ TEST(SvgClipboard, AnimatedMarkupRemainsStaticAndStopsAfterNavigation) {
   ImageDocument document{viewer_test::imageRuntime};
   document.open({url});
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
-  EXPECT_EQ(document.svgRenderer(), nullptr);
   EXPECT_EQ(document.previewImage().pixelColor(10, 10), QColor(Qt::red));
   QSignalSpy changes(&document, &ImageDocument::previewImageChanged);
   QTest::qWait(150);
@@ -67,7 +66,7 @@ TEST(SvgClipboard, AnimatedMarkupRemainsStaticAndStopsAfterNavigation) {
   ASSERT_EQ(image.size(), QSize(40, 20));
   EXPECT_EQ(image.pixelColor(10, 10), QColor(Qt::red));
   document.open({QUrl::fromLocalFile(directory.filePath("missing.png"))});
-  EXPECT_TRUE(document.isolatedSvg().isEmpty());
+  EXPECT_FALSE(document.isolatedSvg());
 }
 
 TEST(SvgClipboard, IntrinsicSizeIsRoundedAndOversizedDimensionsAreBounded) {
@@ -111,14 +110,21 @@ TEST(SvgClipboard, ResolvesLocalImagesAndKeepsClipboardOnPreparationFailure) {
                "<image href='linked.png' width='4' height='2'/></svg>"),
   });
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
+  ASSERT_TRUE(QFile::remove(directory.filePath("linked.svg")));
+  ASSERT_TRUE(QFile::remove(directory.filePath("linked.png")));
+  document.transform(1);
   document.copyImage();
+  document.open({writeSvg(directory, "next.svg", "<svg width='1' height='1'/>")});
   ASSERT_TRUE(document.clipboard()->busy());
   ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
   const auto image = QImage::fromData(QGuiApplication::clipboard()->mimeData()->data("image/png"), "PNG");
-  ASSERT_EQ(image.size(), QSize(4, 2));
+  ASSERT_EQ(image.size(), QSize(2, 4));
   EXPECT_EQ(image.pixelColor(0, 0), linked.pixelColor(0, 0));
   QGuiApplication::clipboard()->setText("preserve me");
-  document.clipboard()->copySvg({.bytes = "invalid SVG", .local_path = {}, .intrinsic_size = {4, 2}}, 0, "invalid.svg");
+  document.clipboard()->copySvg({.source = std::make_shared<const HolonightFileBrowser::CapturedSvg>(
+                                     "invalid SVG", HolonightImages::SvgResources{}),
+                                 .intrinsic_size = {4, 2}},
+                                0, "invalid.svg");
   ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
   EXPECT_EQ(QGuiApplication::clipboard()->text(), "preserve me");
   EXPECT_TRUE(document.clipboard()->feedback().startsWith("Could not prepare"));
@@ -127,11 +133,12 @@ TEST(SvgClipboard, ResolvesLocalImagesAndKeepsClipboardOnPreparationFailure) {
 TEST(SvgClipboard, MissingRuntimePreservesClipboardWithoutFallback) {
   ClipboardController clipboard;
   QGuiApplication::clipboard()->setText("keep");
-  clipboard.copySvg({.bytes = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'/>",
-                     .local_path = {},
-                     .intrinsic_size = {4, 2},
-                     .runtime = std::make_shared<SvgRuntimeSelection>("/missing-runtime")},
-                    0, "valid.svg");
+  clipboard.copySvg(
+      {.source = std::make_shared<const HolonightFileBrowser::CapturedSvg>(
+           "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'/>", HolonightImages::SvgResources{}),
+       .intrinsic_size = {4, 2},
+       .runtime = std::make_shared<SvgRuntimeSelection>("/missing-runtime")},
+      0, "valid.svg");
   ASSERT_TRUE(QTest::qWaitFor([&] { return !clipboard.busy(); }));
   EXPECT_EQ(QGuiApplication::clipboard()->text(), "keep");
   EXPECT_TRUE(clipboard.feedback().startsWith("Could not prepare"));

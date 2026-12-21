@@ -4,10 +4,11 @@
 
 #include <QImage>
 #include <QQuickPaintedItem>
-#include <QSvgRenderer>
 #include <QTimer>
 #include <QTransform>
 #include <QtQml/qqmlregistration.h>
+
+#include <HolonightFileBrowser/preview/svg_source_capture.h>
 
 class ImageCanvas : public QQuickPaintedItem {
   Q_OBJECT
@@ -16,8 +17,6 @@ class ImageCanvas : public QQuickPaintedItem {
       ImageDocument* viewportDocument READ viewportDocument WRITE setViewportDocument NOTIFY viewportDocumentChanged)
   Q_PROPERTY(int orientation READ orientation WRITE setOrientation NOTIFY orientationChanged)
   Q_PROPERTY(QImage image READ image WRITE setImage NOTIFY imageChanged)
-  Q_PROPERTY(QSizeF svgSize READ svgSize WRITE setSvgSize NOTIFY imageChanged)
-  Q_PROPERTY(QSvgRenderer* svgRenderer READ svgRenderer WRITE setSvgRenderer NOTIFY imageChanged)
   Q_PROPERTY(qreal displayPixelRatio READ displayPixelRatio WRITE setDisplayPixelRatio NOTIFY viewportChanged)
   Q_PROPERTY(bool fitting READ fitting NOTIFY viewChanged)
   Q_PROPERTY(qreal magnification READ magnification NOTIFY viewChanged)
@@ -36,10 +35,6 @@ class ImageCanvas : public QQuickPaintedItem {
   void setOrientation(int orientation);
   [[nodiscard]] QImage image() const { return image_; }
   void setImage(const QImage& image);
-  [[nodiscard]] QSvgRenderer* svgRenderer() const { return svg_renderer_; }
-  void setSvgRenderer(QSvgRenderer* renderer);
-  [[nodiscard]] QSizeF svgSize() const { return svg_size_; }
-  void setSvgSize(QSizeF size);
   [[nodiscard]] qreal displayPixelRatio() const { return pixel_ratio_; }
   void setDisplayPixelRatio(qreal ratio);
   [[nodiscard]] bool fitting() const { return view_.fitting(); }
@@ -80,7 +75,7 @@ class ImageCanvas : public QQuickPaintedItem {
   [[nodiscard]] QTransform documentToCanvas() const;
 
   ImageDocument* viewport_document_ = nullptr;
-  QByteArray viewport_source_;
+  HolonightFileBrowser::SvgSourcePtr viewport_source_;
   QTimer viewport_timer_;
   QThread* viewport_thread_ = nullptr;
   std::atomic_bool viewport_cancelled_{false};
@@ -94,8 +89,7 @@ class ImageCanvas : public QQuickPaintedItem {
   quint64 painted_generation_ = 0;
   int orientation_ = 0;
   QImage image_;
-  QSvgRenderer* svg_renderer_ = nullptr;  // Non-owning; ImageDocument owns the lifetime.
-  QSizeF svg_size_;
+
   QSizeF content_size_;  // Intrinsic size in content units, raster or vector.
   ViewGeometry view_;
   qreal pixel_ratio_ = 1;

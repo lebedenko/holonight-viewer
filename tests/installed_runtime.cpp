@@ -131,22 +131,28 @@ bool openReady(ImageDocument& document, const QString& path) {
   return false;
 }
 
-bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine) {
+bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine, bool linked) {
   QTemporaryDir directory;
   if (!directory.isValid()) {
     return false;
   }
   QFile file(directory.filePath("sample.svg"));
-  const QByteArray bytes = R"(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
+  QByteArray bytes = R"(<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">
     <rect width="40" height="20" fill="#00ff00"/></svg>)";
+  if (linked) {
+    QImage tile(40, 20, QImage::Format_RGB32);
+    tile.fill(Qt::green);
+    if (!tile.save(directory.filePath("tile.png"))) return false;
+    bytes.replace("<rect", "<image href='tile.png'");
+  }
   if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
     return false;
   }
   file.close();
   auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
   auto* canvas = window ? window->findChild<ImageCanvas*>("imageCanvas") : nullptr;
-  if (!canvas || !openReady(document, file.fileName()) || document.svgRenderer() || document.isolatedSvg() != bytes ||
-      document.previewImage().size() != QSize(256, 128) ||
+  if (!canvas || !openReady(document, file.fileName()) || !document.isolatedSvg() ||
+      document.isolatedSvg()->bytes != bytes || document.previewImage().size() != QSize(256, 128) ||
       document.previewImage().pixelColor(128, 64) != QColor(Qt::green)) {
     return false;
   }
@@ -331,7 +337,7 @@ int main(int argc, char* argv[]) {
   if (gif) {
     return verifyGif(document, engine, mode, args.at(2)) ? 0 : 1;
   }
-  if (!verifySvg(document, engine)) {
+  if (!verifySvg(document, engine, false) || !verifySvg(document, engine, true)) {
     QTextStream(stderr) << "SVG acceptance failed: " << document.error() << '\n';
     return 1;
   }

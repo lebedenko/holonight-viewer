@@ -4,94 +4,95 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
-#include <QSvgRenderer>
 
 #include <HolonightFileBrowser/preview/image_limits.h>
-#include <HolonightFileBrowser/preview/svg_helper.h>
 #include <utility>
 
 namespace {
-// Worker-owned validation; persistent GUI renderers stay in ImageDocument.
-DecodeResult decodeSvg(QFile& file, const std::atomic_bool& cancelled, ImageInformation facts,
+DecodeResult decodeSvg(const QString& path, const std::atomic_bool& cancelled, ImageInformation facts,
                        SvgRuntimeSelection* svgRuntime) {
-  const auto source = HolonightImages::loadSvg(file, kSvgFileLimitBytes, cancelled);
+  HolonightFileBrowser::SvgSourceCapture capture;
+  const auto outcome = capture.capture(QFile::encodeName(path), cancelled);
   DecodeResult result;
   result.information = std::move(facts);
-  if (source.outcome == HolonightImages::Outcome::ResourceLimit) {
+  if (outcome == HolonightImages::Outcome::ResourceLimit) {
     result.error = QCoreApplication::translate("ImageDocument", "The SVG file exceeds the 10 MiB size limit.");
     return result;
   }
-  if (source.outcome != HolonightImages::Outcome::Success) {
-    result.outcome = source.outcome;
+  if (outcome != HolonightImages::Outcome::Success) {
+    result.outcome = outcome;
     return result;
   }
+  const auto unsupported = [] {
+    return QCoreApplication::translate("ImageDocument", "The SVG contains unsupported resource references.");
+  };
   const QSize previewBound(256, 256);
   if (!svgRuntime) {
     result.runtime = HolonightImages::RuntimeStatus::Unavailable;
     result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
     return result;
   }
-  {
-    using namespace HolonightImages;
-    QString diagnostic;
-    const auto client = svgRuntime->client(diagnostic);
-    if (!client) {
-      result.runtime = RuntimeStatus::Unavailable;
+  using namespace HolonightImages;
+  QString diagnostic;
+  const auto client = svgRuntime->client(diagnostic);
+  if (!client) {
+    result.runtime = RuntimeStatus::Unavailable;
+    result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
+    return result;
+  }
+  QBuffer captured;
+  captured.setData(capture.bytes());
+  captured.open(QIODevice::ReadOnly);
+  auto reply = client->rasterizeSvg(captured, {.bound = previewBound}, cancelled);
+  HolonightFileBrowser::SvgSourcePtr source;
+  if (reply.runtime == RuntimeStatus::Success && reply.result->inspection.outcome == Outcome::Unsupported &&
+      reply.result->inspection.resourceReason == SvgResourceReason::LocalImageReference) {
+    const auto acquired = capture.acquire(*client, cancelled);
+    if (acquired.runtime != RuntimeStatus::Success) {
+      result.runtime = acquired.runtime;
       result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
       return result;
     }
-    QBuffer captured;
-    captured.setData(source.bytes);
-    captured.open(QIODevice::ReadOnly);
-    auto reply = client->rasterizeSvg(captured, {.bound = previewBound}, cancelled);
-    result.runtime = reply.runtime;
-    if (reply.runtime != RuntimeStatus::Success) {
-      result.error = HolonightFileBrowser::imageRuntimeError(reply.runtime);
-      return result;
-    }
-    const auto& inspection = reply.result->inspection;
-    if (inspection.outcome == Outcome::Success) {
-      result.svg_size = inspection.facts.documentSize;
-      result.information.format = QStringLiteral("SVG");
-      result.information.decoded_size = result.svg_size.toSize().expandedTo(QSize(1, 1));
-      result.svg_data = source.bytes;
-      result.svg_preview = std::move(reply.result->image);
-      return result;
-    }
-    if (inspection.resourceReason != SvgResourceReason::LocalImageReference) {
-      if (inspection.outcome == Outcome::Unsupported) {
-        result.error =
-            QCoreApplication::translate("ImageDocument", "The SVG contains unsupported resource references.");
+    if (acquired.result->outcome != Outcome::Success) {
+      if (acquired.result->outcome == Outcome::Unsupported) {
+        result.error = unsupported();
+      } else if (acquired.result->outcome == Outcome::ResourceLimit) {
+        result.error = QCoreApplication::translate("ImageDocument", "The SVG exceeds the linked resource limits.");
       } else {
-        result.outcome = inspection.outcome;
+        result.outcome = acquired.result->outcome;
       }
       return result;
     }
+    source = acquired.result->source;
+    captured.seek(0);
+    reply = client->rasterizeLinkedSvg(captured, source->resources, {.bound = previewBound}, cancelled);
   }
-  QSvgRenderer renderer;
-  const auto inspection = inspectViewerSvg(source.bytes, file.fileName(), renderer, cancelled);
-  if (inspection.outcome == HolonightImages::Outcome::Unsupported && renderer.isValid()) {
-    result.svg_size = inspection.facts.documentSize;
-    result.svg_local_images = true;
-  } else if (inspection.outcome == HolonightImages::Outcome::Cancelled) {
-    result.outcome = inspection.outcome;
+  result.runtime = reply.runtime;
+  if (reply.runtime != RuntimeStatus::Success) {
+    result.error = HolonightFileBrowser::imageRuntimeError(reply.runtime);
     return result;
   }
   if (cancelled.load()) {
-    result.outcome = HolonightImages::Outcome::Cancelled;
+    result.outcome = Outcome::Cancelled;
     return result;
   }
-  if (result.svg_size.isEmpty()) {
-    result.error =
-        inspection.outcome == HolonightImages::Outcome::Unsupported
-            ? QCoreApplication::translate("ImageDocument", "The SVG contains unsupported resource references.")
-            : QCoreApplication::translate("ImageDocument", "The SVG file is damaged or could not be parsed.");
+  const auto& inspection = reply.result->inspection;
+  if (inspection.outcome == Outcome::Success) {
+    result.svg_size = inspection.facts.documentSize;
+    result.information.format = QStringLiteral("SVG");
+    result.information.decoded_size = result.svg_size.toSize().expandedTo(QSize(1, 1));
+    result.svg_data = source
+                          ? std::move(source)
+                          : std::make_shared<const HolonightFileBrowser::CapturedSvg>(capture.bytes(), SvgResources{});
+    result.svg_preview = std::move(reply.result->image);
     return result;
   }
-  result.information.format = QStringLiteral("SVG");
-  result.information.decoded_size = result.svg_size.toSize().expandedTo(QSize(1, 1));
-  result.svg_data = source.bytes;
-  result.svg_preview = renderLocalSvg(renderer, result.svg_size, previewBound, cancelled);
+
+  if (inspection.outcome == Outcome::Unsupported) {
+    result.error = unsupported();
+  } else {
+    result.outcome = inspection.outcome;
+  }
   return result;
 }
 QString limitError() {
@@ -171,6 +172,9 @@ DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& 
         .svg_data = {},
     };
   }
+  if (info.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0) {
+    return decodeSvg(info.absoluteFilePath(), cancelled, facts, svgRuntime);
+  }
   QFile file(info.absoluteFilePath());
   if (!file.open(QIODevice::ReadOnly)) {
     return {
@@ -180,12 +184,7 @@ DecodeResult decodeImageWithOperations(const QUrl& url, const std::atomic_bool& 
         .svg_data = {},
     };
   }
-  // SVG is dispatched by extension, not content-sniffing: it has no reliable magic-byte signature, and this is the
-  // same signal REQ-F-001..003 already use for format registration and directory scanning. It skips EXIF entirely
-  // (XML has none) and the raster kFileLimitBytes/kImageLimitBytes checks, which do not apply to it.
-  if (info.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0) {
-    return decodeSvg(file, cancelled, facts, svgRuntime);
-  }
+
   if (file.size() > kFileLimitBytes) {
     return {
         .image = {},

@@ -5,6 +5,7 @@
 #include <QThread>
 #include <QtQml/qqmlregistration.h>
 
+#include <HolonightFileBrowser/preview/svg_source_capture.h>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -12,10 +13,8 @@
 class SvgRuntimeSelection;
 
 struct SvgClipboardSource {
-  QByteArray bytes;
-  QString local_path;
+  HolonightFileBrowser::SvgSourcePtr source;
   QSizeF intrinsic_size;
-  bool local_images = false;
   std::shared_ptr<SvgRuntimeSelection> runtime{};
 };
 
