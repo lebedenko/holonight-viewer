@@ -142,7 +142,9 @@ bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine, bool link
   if (linked) {
     QImage tile(40, 20, QImage::Format_RGB32);
     tile.fill(Qt::green);
-    if (!tile.save(directory.filePath("tile.png"))) return false;
+    if (!tile.save(directory.filePath("tile.png"))) {
+      return false;
+    }
     bytes.replace("<rect", "<image href='tile.png'");
   }
   if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
@@ -150,8 +152,8 @@ bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine, bool link
   }
   file.close();
   auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-  auto* canvas = window ? window->findChild<ImageCanvas*>("imageCanvas") : nullptr;
-  if (!canvas || !openReady(document, file.fileName()) || !document.isolatedSvg() ||
+  auto* canvas = window != nullptr ? window->findChild<ImageCanvas*>("imageCanvas") : nullptr;
+  if (canvas == nullptr || !openReady(document, file.fileName()) || !document.isolatedSvg() ||
       document.isolatedSvg()->bytes != bytes || document.previewImage().size() != QSize(256, 128) ||
       document.previewImage().pixelColor(128, 64) != QColor(Qt::green)) {
     return false;
@@ -166,7 +168,7 @@ bool verifySvg(ImageDocument& document, QQmlApplicationEngine& engine, bool link
   auto* clipboard = QGuiApplication::clipboard();
   clipboard->clear();
   document.copyImage();
-  if (!waitUntil([&] { return !document.clipboard()->busy(); }) || !clipboard->mimeData()) {
+  if (!waitUntil([&] { return !document.clipboard()->busy(); }) || clipboard->mimeData() == nullptr) {
     return false;
   }
   const auto image = QImage::fromData(clipboard->mimeData()->data("image/png"), "PNG");

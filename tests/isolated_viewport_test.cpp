@@ -173,6 +173,68 @@ TEST(IsolatedViewport, CurrentAndOlderRuntime) {
 }
 
 namespace {
+void prepareLinkedFixtures(const QTemporaryDir& directory, auto& fixtures) {
+  for (int i = 0; i < 8; ++i) {
+    QImage tile(512, 256, QImage::Format_ARGB32);
+    tile.fill(QColor(20 * i, 100, 230, 180));
+    QPainter painter(&tile);
+    painter.fillRect(150, 40, 210, 150, QColor(235, 30, 70, 190));
+    painter.end();
+    ASSERT_TRUE(tile.save(directory.filePath(QString("tile%1.png").arg(i))));
+  }
+  for (int i = 0; i < 3; ++i) {
+    QByteArray xml = "<svg xmlns='http://www.w3.org/2000/svg' width='631.5' height='397.25'>";
+    for (int tileIndex = 0; tileIndex < (i == 0 ? 1 : 8); ++tileIndex) {
+      xml += "<image width='600' height='300' x='" + QByteArray::number(tileIndex * 4) + "' y='40' href='tile" +
+             QByteArray::number(i == 2 ? tileIndex : 0) + ".png'/>";
+    }
+    fixtures.at(i) = {
+        .name = std::array{"simple", "repeated", "multi"}.at(i),
+        .bytes = xml + "</svg>",
+    };
+  }
+}
+
+void recordTimings(std::array<std::vector<double>, 4>& samples, const SvgViewportFixtures::Fixture& fixture,
+                   bool linked) {
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    auto& times = samples.at(i);
+    if (times.empty()) {
+      continue;
+    }
+    std::ranges::sort(times);
+    const auto p95 = times[18];
+    const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan", "copy"}.at(i) + "_p95_ms";
+    auto medianKey = key;
+    medianKey.replace("p95", "median");
+    testing::Test::RecordProperty(medianKey.constData(),
+                                  QString::number((times[9] + times[10]) / 2, 'f', 2).toStdString());
+    testing::Test::RecordProperty(key.constData(), QString::number(p95, 'f', 2).toStdString());
+    if (!linked) {
+      EXPECT_LE(p95, i == 0 ? 250 : 150) << key.constData();
+    }
+  }
+}
+
+void measureClipboardCopy(ImageDocument& document, std::vector<double>& samples) {
+  QGuiApplication::clipboard()->clear();
+  QElapsedTimer copy;
+  copy.start();
+  document.copyImage();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
+  samples.push_back(static_cast<double>(copy.nsecsElapsed()) / 1e6);
+  ASSERT_TRUE(QGuiApplication::clipboard()->mimeData()->hasFormat("image/png"));
+}
+
+void checkTransformedFrames(ImageCanvas* canvas, QSvgRenderer& direct, ImageDocument& document, double scale,
+                            const auto& frame, QQuickWindow* window) {
+  comparePixels(*canvas, direct, document.svgSize(), scale, "panned 32x pixels");
+  ASSERT_GE(frame([&] { document.transform(1); }), 0);
+  comparePixels(*canvas, direct, document.svgSize(), scale, "rotated pixels");
+  ASSERT_GE(frame([&] { window->resize(752, 520); }), 0);
+  comparePixels(*canvas, direct, document.svgSize(), scale, "resized pixels");
+}
+
 void windowAcceptance(bool linked) {
   ASSERT_TRUE(viewer_test::explicitRuntime);
   ASSERT_EQ(qgetenv("QSG_RENDER_LOOP"), "basic");
@@ -216,22 +278,7 @@ void windowAcceptance(bool linked) {
   };
   auto fixtures = SvgViewportFixtures::fixtures();
   if (linked) {
-    for (int i = 0; i < 8; ++i) {
-      QImage tile(512, 256, QImage::Format_ARGB32);
-      tile.fill(QColor(20 * i, 100, 230, 180));
-      QPainter painter(&tile);
-      painter.fillRect(150, 40, 210, 150, QColor(235, 30, 70, 190));
-      painter.end();
-      ASSERT_TRUE(tile.save(directory.filePath(QString("tile%1.png").arg(i))));
-    }
-    for (int i = 0; i < 3; ++i) {
-      QByteArray xml = "<svg xmlns='http://www.w3.org/2000/svg' width='631.5' height='397.25'>";
-      for (int n = 0; n < (i == 0 ? 1 : 8); ++n) {
-        xml += "<image width='600' height='300' x='" + QByteArray::number(n * 4) + "' y='40' href='tile" +
-               QByteArray::number(i == 2 ? n : 0) + ".png'/>";
-      }
-      fixtures.at(i) = {std::array{"simple", "repeated", "multi"}.at(i), xml + "</svg>"};
-    }
+    ASSERT_NO_FATAL_FAILURE(prepareLinkedFixtures(directory, fixtures));
   }
   QUrl previous;
   for (const auto& fixture : fixtures) {
@@ -246,51 +293,29 @@ void windowAcceptance(bool linked) {
       const auto open = frame([&] { document.open({url}); });
       ASSERT_GE(open, 0);
       samples[0].push_back(open);
-      if (previous.isEmpty() && trial == 0) {
-        testing::Test::RecordProperty("first_open_ms", QString::number(open, 'f', 2).toStdString());
-      }
       if (trial == 0) {
         comparePixels(*canvas, direct, document.svgSize(), scale, "fit pixels");
       }
       const auto zoom = frame([&] { canvas->zoom(100, canvas->imageRect().center()); });
       ASSERT_GE(zoom, 0);
       samples[1].push_back(zoom);
-      if (trial == 0) comparePixels(*canvas, direct, document.svgSize(), scale, "32x pixels");
+      if (trial == 0) {
+        comparePixels(*canvas, direct, document.svgSize(), scale, "32x pixels");
+      }
       const auto pan = frame([&] { canvas->pan({61, -37}); });
       ASSERT_GE(pan, 0);
       samples[2].push_back(pan);
       if (linked) {
-        QGuiApplication::clipboard()->clear();
-        QElapsedTimer copy;
-        copy.start();
-        document.copyImage();
-        ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
-        samples[3].push_back(copy.nsecsElapsed() / 1e6);
-        ASSERT_TRUE(QGuiApplication::clipboard()->mimeData()->hasFormat("image/png"));
+        ASSERT_NO_FATAL_FAILURE(measureClipboardCopy(document, samples[3]));
       }
       if (trial == 0) {
-        comparePixels(*canvas, direct, document.svgSize(), scale, "panned 32x pixels");
-        ASSERT_GE(frame([&] { document.transform(1); }), 0);
-        comparePixels(*canvas, direct, document.svgSize(), scale, "rotated pixels");
-        ASSERT_GE(frame([&] { window->resize(752, 520); }), 0);
-        comparePixels(*canvas, direct, document.svgSize(), scale, "resized pixels");
+        ASSERT_NO_FATAL_FAILURE(checkTransformedFrames(canvas, direct, document, scale, frame, window));
       }
     }
-    for (std::size_t i = 0; i < samples.size(); ++i) {
-      auto& times = samples.at(i);
-      if (times.empty()) continue;
-      std::ranges::sort(times);
-      const auto p95 = times[18];
-      const auto key = fixture.name + "_" + std::array{"open", "zoom", "pan", "copy"}.at(i) + "_p95_ms";
-      auto medianKey = key;
-      medianKey.replace("p95", "median");
-      testing::Test::RecordProperty(medianKey.constData(),
-                                    QString::number((times[9] + times[10]) / 2, 'f', 2).toStdString());
-      testing::Test::RecordProperty(key.constData(), QString::number(p95, 'f', 2).toStdString());
-      if (!linked) {
-        EXPECT_LE(p95, i == 0 ? 250 : 150) << key.constData();
-      }
+    if (previous.isEmpty()) {
+      testing::Test::RecordProperty("first_open_ms", QString::number(samples[0].front(), 'f', 2).toStdString());
     }
+    recordTimings(samples, fixture, linked);
     if (!previous.isEmpty()) {
       canvas->zoom(1.25, canvas->imageRect().center());
       ASSERT_TRUE(QTest::qWaitFor([&] { return ViewportTestAccess::busy(*canvas); }, 5000));
@@ -603,8 +628,16 @@ TEST(IsolatedHost, LinkedSvgRetainsPixelsUntilExplicitReload) {
 
 TEST(IsolatedHost, LinkedSvgFormatsAndRejections) {
   QTemporaryDir dir;
-  for (const auto* name : {"sample.jpg", "sample.bmp", "sample.png", "extended.webp", "compact.webp", "sample.gif",
-                           "sample.tif", "missing.png"}) {
+  for (const auto* name : {
+           "sample.jpg",
+           "sample.bmp",
+           "sample.png",
+           "extended.webp",
+           "compact.webp",
+           "sample.gif",
+           "sample.tif",
+           "missing.png",
+       }) {
     SCOPED_TRACE(name);
     if (QByteArray(name) != "missing.png") {
       ASSERT_TRUE(QFile::copy(QStringLiteral(RELEASE_FIXTURE_DIR) + "/" + name, dir.filePath(name)));

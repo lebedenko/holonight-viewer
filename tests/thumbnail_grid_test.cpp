@@ -135,7 +135,7 @@ TEST(ThumbnailCell, BrokenGlyphReplacesTheThumbnailOnError) {
   EXPECT_FALSE(standalone.part("cellThumbnail")->isVisible());
   // The cell stays a normal item: it is still labelled and can still be selected.
   standalone.cell->setProperty("isSelected", true);
-  EXPECT_TRUE(standalone.part("hnSelectableDelegateOutline")->isVisible());
+  EXPECT_TRUE(standalone.part("hnSelectableDelegateSelectedOverlay")->isVisible());
 }
 
 TEST(ThumbnailCell, SelectionTintsBehindTheThumbnailAndDrawsTheRing) {
@@ -143,9 +143,9 @@ TEST(ThumbnailCell, SelectionTintsBehindTheThumbnailAndDrawsTheRing) {
   ASSERT_TRUE(standalone.load());
   standalone.setSource("/photos/a.png");
   ASSERT_TRUE(QTest::qWaitFor([&] { return standalone.status() == kReady; }, 5000));
-  auto* ring = standalone.part("hnSelectableDelegateOutline");
   auto* background = standalone.part("hnSelectableDelegateSelectedOverlay");
-  EXPECT_FALSE(ring->isVisible());
+  ASSERT_NE(background, nullptr);
+  EXPECT_FALSE(background->isVisible());
   const auto padding = standalone.cell->property("padding").toReal();
   // A point inside the box but outside the centred 100x50 thumbnail shows the background.
   const QPoint corner(static_cast<int>(padding) + 4, static_cast<int>(padding) + 4);
@@ -156,13 +156,13 @@ TEST(ThumbnailCell, SelectionTintsBehindTheThumbnailAndDrawsTheRing) {
 
   standalone.cell->setProperty("isSelected", true);
   QTest::qWait(50);
-  EXPECT_TRUE(ring->isVisible());
-  EXPECT_EQ(ring->property("border").value<QObject*>()->property("width").toReal(),
-            standalone.engine.singletonInstance<QObject*>("Holonight.Core", "HnMetrics")
-                ->property("focusBorderWidth")
-                .toReal());
-  EXPECT_EQ(ring->property("border").value<QObject*>()->property("color").value<QColor>(),
-            standalone.palette("borderFocus"));
+  EXPECT_TRUE(background->isVisible());
+  EXPECT_FALSE(standalone.part("hnSelectableDelegateOutline")->isVisible());
+  EXPECT_EQ(
+      background->property("border").value<QObject*>()->property("width").toReal(),
+      standalone.engine.singletonInstance<QObject*>("Holonight.Core", "HnMetrics")->property("borderWidth").toReal());
+  EXPECT_EQ(background->property("border").value<QObject*>()->property("color").value<QColor>(),
+            standalone.palette("selectionIndicator"));
   EXPECT_EQ(
       background->property("color").value<QColor>(),
       standalone.palette(standalone.cell->property("hovered").toBool() ? "surfaceSelectedHover" : "surfaceSelected"));
@@ -665,7 +665,7 @@ TEST(ThumbnailGrid, RingMarksOnlyTheSelectedCellAfterNavigation) {
     ASSERT_TRUE(fixture.selectedFullyVisible());
     int rings = 0;
     for (auto* cell : fixture.cells()) {
-      auto* ring = cell->findChild<QQuickItem*>("hnSelectableDelegateOutline");
+      auto* ring = cell->findChild<QQuickItem*>("hnSelectableDelegateSelectedOverlay");
       ASSERT_NE(ring, nullptr);
       const bool selected = cell->property("index").toInt() == fixture.selectedIndex();
       EXPECT_EQ(ring->isVisible(), selected) << cell->property("index").toInt();

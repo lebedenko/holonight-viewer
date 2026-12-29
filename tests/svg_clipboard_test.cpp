@@ -121,10 +121,14 @@ TEST(SvgClipboard, ResolvesLocalImagesAndKeepsClipboardOnPreparationFailure) {
   ASSERT_EQ(image.size(), QSize(2, 4));
   EXPECT_EQ(image.pixelColor(0, 0), linked.pixelColor(0, 0));
   QGuiApplication::clipboard()->setText("preserve me");
-  document.clipboard()->copySvg({.source = std::make_shared<const HolonightFileBrowser::CapturedSvg>(
-                                     "invalid SVG", HolonightImages::SvgResources{}),
-                                 .intrinsic_size = {4, 2}},
-                                0, "invalid.svg");
+  document.clipboard()->copySvg(
+      {
+          .source =
+              std::make_shared<const HolonightFileBrowser::CapturedSvg>("invalid SVG", HolonightImages::SvgResources{}),
+          .intrinsic_size = {4, 2},
+          .runtime = nullptr,
+      },
+      0, "invalid.svg");
   ASSERT_TRUE(QTest::qWaitFor([&] { return !document.clipboard()->busy(); }));
   EXPECT_EQ(QGuiApplication::clipboard()->text(), "preserve me");
   EXPECT_TRUE(document.clipboard()->feedback().startsWith("Could not prepare"));
@@ -134,10 +138,12 @@ TEST(SvgClipboard, MissingRuntimePreservesClipboardWithoutFallback) {
   ClipboardController clipboard;
   QGuiApplication::clipboard()->setText("keep");
   clipboard.copySvg(
-      {.source = std::make_shared<const HolonightFileBrowser::CapturedSvg>(
-           "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'/>", HolonightImages::SvgResources{}),
-       .intrinsic_size = {4, 2},
-       .runtime = std::make_shared<SvgRuntimeSelection>("/missing-runtime")},
+      {
+          .source = std::make_shared<const HolonightFileBrowser::CapturedSvg>(
+              "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='2'/>", HolonightImages::SvgResources{}),
+          .intrinsic_size = {4, 2},
+          .runtime = std::make_shared<SvgRuntimeSelection>("/missing-runtime"),
+      },
       0, "valid.svg");
   ASSERT_TRUE(QTest::qWaitFor([&] { return !clipboard.busy(); }));
   EXPECT_EQ(QGuiApplication::clipboard()->text(), "keep");
@@ -148,10 +154,12 @@ TEST(IsolatedHost, SvgClipboardMatchesCapturedReferenceAndStopsOnShutdown) {
   ASSERT_TRUE(viewer_test::explicitRuntime);
   QTemporaryDir directory;
   ASSERT_TRUE(directory.isValid());
-  for (const auto& bytes : {QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40.6 20.2'>"
-                                       "<rect width='20' height='20' fill='red' fill-opacity='0.5'/></svg>"),
-                            QByteArray("<svg xmlns='http://www.w3.org/2000/svg' width='40000' height='1'>"
-                                       "<rect width='40000' height='1' fill='red'/></svg>")}) {
+  for (const auto& bytes : {
+           QByteArray("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40.6 20.2'>"
+                      "<rect width='20' height='20' fill='red' fill-opacity='0.5'/></svg>"),
+           QByteArray("<svg xmlns='http://www.w3.org/2000/svg' width='40000' height='1'>"
+                      "<rect width='40000' height='1' fill='red'/></svg>"),
+       }) {
     ImageDocument document(viewer_test::imageRuntime);
     const auto url = writeSvg(directory, "copy.svg", bytes);
     document.open({url});

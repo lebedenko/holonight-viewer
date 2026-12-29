@@ -15,7 +15,7 @@ class SvgRuntimeSelection;
 struct SvgClipboardSource {
   HolonightFileBrowser::SvgSourcePtr source;
   QSizeF intrinsic_size;
-  std::shared_ptr<SvgRuntimeSelection> runtime{};
+  std::shared_ptr<SvgRuntimeSelection> runtime;
 };
 
 // Intrinsic pixels, proportionally reduced to the application's decoded-image limits.

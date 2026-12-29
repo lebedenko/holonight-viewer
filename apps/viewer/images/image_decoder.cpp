@@ -27,7 +27,7 @@ DecodeResult decodeSvg(const QString& path, const std::atomic_bool& cancelled, I
     return QCoreApplication::translate("ImageDocument", "The SVG contains unsupported resource references.");
   };
   const QSize previewBound(256, 256);
-  if (!svgRuntime) {
+  if (svgRuntime == nullptr) {
     result.runtime = HolonightImages::RuntimeStatus::Unavailable;
     result.error = HolonightFileBrowser::imageRuntimeError(result.runtime);
     return result;
@@ -126,7 +126,7 @@ DecodeResult decodeImageWithRuntime(const QUrl& url, const std::atomic_bool& can
                                     const HolonightFileBrowser::ImageRuntimeOptions& runtime,
                                     SvgRuntimeSelection* svgRuntime) {
   std::optional<SvgRuntimeSelection> selection;
-  if (!svgRuntime) {
+  if (svgRuntime == nullptr) {
     svgRuntime = &selection.emplace(runtime.directory);
   }
   const HolonightImages::IsolatedClient client(runtime.directory);
