@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import Holonight.Core
 import Holonight.Controls
 import HolonightViewer
@@ -41,6 +40,9 @@ Item {
     }
     Connections {
         target: root.selectionController
+        function onRevealRequested(): void {
+            Qt.callLater(root.scrollIntoView);
+        }
         function onChanged(): void {
             Qt.callLater(root.scrollIntoView);
         }
@@ -51,6 +53,7 @@ Item {
 
     signal activated(url fileUrl)
     // A click chose a cell; Main drops any header-button focus so a following Enter opens the file.
+    signal selectionRequested(int index)
     signal selectionInteraction
 
     function scrollTo(mode: int): void {
@@ -64,7 +67,7 @@ Item {
     }
 
     function select(index: int): void {
-        root.selectionController.select(index);
+        root.selectionRequested(index);
         root.scrollIntoView();
     }
     function canMove(move: int): bool {

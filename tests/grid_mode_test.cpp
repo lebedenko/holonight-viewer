@@ -34,7 +34,7 @@ struct GridModeFixture {
               }
               return solidDecodeSized(imageSize);
             },
-            [this](const QUrl&, const std::atomic_bool&) {
+            [this](const QUrl&, const ScanCancellation&) {
               {
                 QMutexLocker lock(&scanMutex);
                 while (scanBlocked) {

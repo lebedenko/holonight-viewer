@@ -9,8 +9,8 @@ class ViewGeometry {
   void setViewport(QSizeF canvas, qreal pixelRatio);
   void fit();
   void actualSize();
-  void zoom(qreal factor, QPointF anchor);
-  void pan(QPointF delta);
+  bool zoom(qreal factor, QPointF anchor);
+  bool pan(QPointF delta);
   [[nodiscard]] bool valid() const;
   [[nodiscard]] bool fitting() const { return fitting_; }
   [[nodiscard]] qreal magnification() const { return magnification_; }

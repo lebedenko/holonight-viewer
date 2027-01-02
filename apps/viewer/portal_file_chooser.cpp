@@ -91,6 +91,21 @@ void PortalFileChooser::requestOpen() {
 
   // Subscribe on the predicted request path before calling: the portal may emit Response
   // before its OpenFile reply reaches us, and waiting for the returned handle would miss it.
+  service_watcher_ = new QDBusServiceWatcher(portalService, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+  connect(service_watcher_, &QDBusServiceWatcher::serviceOwnerChanged, this,
+          [this](const QString&, const QString& previous, const QString&) {
+            // Initial D-Bus activation has no previous owner. A replacement cannot finish the old request.
+            if (previous.isEmpty()) {
+              return;
+            }
+            const bool acknowledged = state_ == State::AwaitingResponse;
+            finishRequest();
+            if (acknowledged) {
+              emit portalEnded();
+            } else {
+              showFallback();
+            }
+          });
   subscribeResponse(PortalRequest::requestPath(bus.baseService(), token));
 
   // A fresh export per request parents the picker to this window; it lives until the request
@@ -215,6 +230,11 @@ void PortalFileChooser::unsubscribeResponse() {
 
 void PortalFileChooser::finishRequest() {
   unsubscribeResponse();
+  if (service_watcher_ != nullptr) {
+    disconnect(service_watcher_, nullptr, this, nullptr);
+    service_watcher_->deleteLater();
+    service_watcher_ = nullptr;
+  }
   delete watcher_;
   watcher_ = nullptr;
   active_export_ = {};

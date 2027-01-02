@@ -8,7 +8,7 @@
 GridSelectionController::GridSelectionController(ImageDocument* document, QObject* parent)
     : QObject(parent), document_(document) {
   if (document != nullptr) {
-    connect(document, &ImageDocument::changed, this, &GridSelectionController::reconcile);
+    connect(document, &ImageDocument::directoryChanged, this, &GridSelectionController::reconcile);
     connect(document, &QObject::destroyed, this, &GridSelectionController::reconcile);
   }
 }
@@ -41,30 +41,36 @@ void GridSelectionController::select(int index) {
   if (!document_ || document_->scanning() || index < 0 || index >= document_->folder()->count()) {
     return;
   }
+  if (selected_index_ == index) {
+    emit revealRequested();
+    return;
+  }
   selected_index_ = index;
   last_index_ = index;
   selection_.single(document_->folder()->urlAt(index).toEncoded());
   emit changed();
 }
-int GridSelectionController::target(int move) const {
-  if (!document_) {
-    return -1;
-  }
-  if (move < 0 || move > static_cast<int>(GridNavigation::Move::Last)) {
-    return selected_index_;
-  }
-  return GridNavigation::target(selected_index_, static_cast<GridNavigation::Move>(move), document_->folder()->count(),
-                                columns_, visible_rows_);
+int GridSelectionController::target(GridNavigation::Move move) const {
+  return document_
+             ? GridNavigation::target(selected_index_, move, document_->folder()->count(), columns_, visible_rows_)
+             : -1;
 }
 bool GridSelectionController::canMove(int move) const {
-  const int index = target(move);
+  if (!GridNavigation::valid(move)) {
+    return false;
+  }
+  const int index = target(static_cast<GridNavigation::Move>(move));
   return document_ && !document_->scanning() && index >= 0 && index != selected_index_;
 }
 void GridSelectionController::move(int move) {
-  // Boundary commands also reveal an already-selected item after manual scrolling.
-  if (move == static_cast<int>(GridNavigation::Move::First) || move == static_cast<int>(GridNavigation::Move::Last) ||
-      canMove(move)) {
-    select(target(move));
+  if (GridNavigation::valid(move)) {
+    this->move(static_cast<GridNavigation::Move>(move));
+  }
+}
+void GridSelectionController::move(GridNavigation::Move move) {
+  const auto index = target(move);
+  if (move == GridNavigation::Move::First || move == GridNavigation::Move::Last || index != selected_index_) {
+    select(index);
   }
 }
 bool GridSelectionController::canActivate() const {

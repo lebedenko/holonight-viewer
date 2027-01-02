@@ -599,6 +599,9 @@ TEST(IsolatedHost, LinkedSvgRetainsPixelsUntilExplicitReload) {
   document.tryOpenPastedPath(url);
   ASSERT_TRUE(settled()) << qPrintable(document.error());
   ASSERT_EQ(document.svgSize(), QSizeF(8.5, 4.25));
+  const auto fittedRevision = ViewportTestAccess::revision(canvas);
+  canvas.pan({20, 10});
+  EXPECT_EQ(ViewportTestAccess::revision(canvas), fittedRevision);
   const auto first = document.isolatedSvg();
   const auto preview = document.previewImage();
   ASSERT_EQ(preview.pixelColor(128, 64), QColor(Qt::red));

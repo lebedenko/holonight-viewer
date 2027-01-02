@@ -59,27 +59,35 @@ void ViewGeometry::constrain() {
                    ? image_.height() / 2.0
                    : std::clamp(center_.y(), half_height, image_.height() - half_height));
 }
-void ViewGeometry::zoom(qreal factor, QPointF anchor) {
+bool ViewGeometry::zoom(qreal factor, QPointF anchor) {
   if (!valid() || !std::isfinite(factor) || factor <= 0 || !finite(anchor)) {
-    return;
+    return false;
   }
   const auto minimum = std::min(0.01, fitMagnification());
   const auto maximum = std::max(32.0, fitMagnification());
   const auto lower = std::min(minimum, magnification_);
   const auto upper = std::max(maximum, magnification_);
   const auto next = std::clamp(magnification_ * factor, lower, upper);
+  if (next == magnification_) {
+    const bool changed = fitting_;
+    fitting_ = false;
+    return changed;
+  }
   const auto source_anchor = (anchor - rect().topLeft()) / scale();
   fitting_ = false;
   magnification_ = next;
   center_ = source_anchor + (QPointF(canvas_.width() / 2, canvas_.height() / 2) - anchor) / scale();
   constrain();
+  return true;
 }
-void ViewGeometry::pan(QPointF delta) {
+bool ViewGeometry::pan(QPointF delta) {
   if (!valid() || fitting_ || !finite(delta)) {
-    return;
+    return false;
   }
+  const auto previous = center_;
   center_ -= delta / scale();
   constrain();
+  return previous != center_;
 }
 bool ViewGeometry::canPan() const {
   const auto destination = rect();

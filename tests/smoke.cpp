@@ -366,5 +366,9 @@ int main(int argc, char* argv[]) {
     return 1;
   }
   ::testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
+  const int status = RUN_ALL_TESTS();
+  // Unlike the application, the test harness has no outer event loop to retire
+  // objects queued for deletion by the last QML engine during teardown.
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  return status;
 }

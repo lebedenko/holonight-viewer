@@ -8,6 +8,7 @@
 #include <QtTypes>
 
 #include <HolonightFileBrowser/grid_navigation.h>
+#include <utility>
 
 class GridNavigation : public QObject {
   Q_OBJECT
@@ -17,6 +18,9 @@ class GridNavigation : public QObject {
  public:
   enum class Move : quint8 { Previous, Next, RowUp, RowDown, PageUp, PageDown, First, Last };
   Q_ENUM(Move)
+  static constexpr bool valid(int move) {
+    return move >= 0 && std::cmp_less_equal(move, std::to_underlying(Move::Last));
+  }
 
   explicit GridNavigation(QObject* parent = nullptr) : QObject(parent) {}
 

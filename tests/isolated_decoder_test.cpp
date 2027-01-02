@@ -220,7 +220,7 @@ TEST(IsolatedDocument, TentativeRuntimeFailurePreservesDisplayAndRefreshRetries)
         }
         return result;
       },
-      [](const QUrl& url, const std::atomic_bool&) {
+      [](const QUrl& url, const ScanCancellation&) {
         return DirectoryResult{.urls = {url}, .error = {}, .missing = {}};
       });
   document.open({first});

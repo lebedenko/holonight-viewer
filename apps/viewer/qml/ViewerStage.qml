@@ -100,6 +100,7 @@ Item {
         scanning: root.document.scanning
         generation: root.document.thumbnailGeneration
         devicePixelRatio: root.displayPixelRatio
+        onSelectionRequested: index => root.controller.selectGridIndex(index)
         onSelectionInteraction: root.focusRequested()
         onActivated: {
             root.controller.activateSelection();

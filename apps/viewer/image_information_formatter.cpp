@@ -4,6 +4,7 @@
 #include <QLocale>
 
 #include <array>
+#include <utility>
 
 QString abbreviateHomePath(const QString& absolutePath, const QString& home) {
   if (home.isEmpty()) {
@@ -95,7 +96,19 @@ QList<InformationSection> formatInformationSections(const ImageInformation& info
     auto present = section.lines;
     present.removeAll(QString{});
     if (!present.isEmpty()) {
-      result.append({.key = QString::fromLatin1(section.key), .label = section.label, .lines = present});
+      InformationSection value{
+          .key = QString::fromLatin1(section.key),
+          .label = section.label,
+          .lines = present,
+          .rows = {},
+      };
+      if (value.key != QLatin1String("File")) {
+        value.rows.append(QVariantMap{{"heading", value.label}});
+        for (const auto& line : present) {
+          value.rows.append(QVariantMap{{"label", QString{}}, {"value", line}});
+        }
+      }
+      result.append(std::move(value));
     }
   }
   return result;

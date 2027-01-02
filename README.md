@@ -26,10 +26,12 @@ opened read-only and never changed.
 
 See [Unreleased notes](docs/releases/unreleased.md) for the current source contract.
 
-Viewer implementation is split into non-installed `viewer-images`, `viewer-browsing`,
-`viewer-thumbnails` and `viewer-platform` targets under `apps/viewer`. QML controllers,
-presentation formatting, canvas and geometry remain executable-owned. Each private
-target exports its own headers and keeps implementation dependencies private.
+Viewer uses three private targets under `apps/viewer`. `viewer-images` handles
+decoding, caching and frame streaming. `viewer-browsing` manages directory scans.
+`viewer-platform` handles portal requests and Wayland exports. The installed
+HolonightFileBrowser package provides directory, grid and thumbnail primitives.
+QML controllers, presentation formatting, canvas and geometry remain
+executable-owned. Each private target exports its own headers and keeps implementation dependencies private.
 
 ## Requirements
 
@@ -37,7 +39,7 @@ target exports its own headers and keeps implementation dependencies private.
   CMake 3.25+, Ninja, Task, tomlplusplus, pkg-config, libwebp, libexif,
   wayland-client, wayland-protocols, wayland-scanner, and installed
   HoloNightConfig, HolonightQt::Core / HolonightQt::Controls,
-  HolonightImages and HolonightThumbnails.
+  HolonightImages, HolonightThumbnails and HolonightFileBrowser (Core, Quick, Preview and PreviewQuick).
 - **Tests:** Qt Test, GTest and `dbus-run-session`.
 - **Checks:** clang-format, clang-tidy (run-clang-tidy), REUSE, desktop-file-utils,
   GIO, AppStream (`appstreamcli`) and Python 3.
@@ -72,6 +74,18 @@ built-in chooser**. The portal's Cancel response closes the request silently and
 returns focus to the previous control when available. Older portal backends may
 also show the recovery prompt after Escape or closing their chooser.
 
+**Paste Image Path** (**Ctrl+V**) reads one local path from clipboard text.
+Start with `/` or `~/`, escape a space as `\ ` and a literal backslash as `\\`.
+For example, copy `~/Pictures/Night\ sky.png` without quotes. URLs, other
+relative paths, quotes, unescaped whitespace and other escapes are rejected.
+An invalid, unreadable or undecodable path leaves the current view unchanged
+without a dialog. A valid image opens once validation succeeds.
+
+Direct opens, navigation and refresh take priority over paste validation.
+A newer paste replaces an earlier validation without interrupting a foreground
+open. Selecting a thumbnail also cancels pending validation. Neighbor prefetch
+runs at the lowest priority. See the [viewer design](docs/sdd/viewer-architecture-improvements/DESIGN.md).
+
 On the command line, pass one local path (quote spaces) or a local file URL, and use
 `--` before filenames beginning with a dash. Remote URLs and multiple files are
 rejected. Existing local paths are resolved before URL parsing, so `frame:1.png`
@@ -102,6 +116,7 @@ an image opens, including a transparent one.
 | --- | --- |
 | `[` / Previous, `]` / Next (aliases: `h` / `l` in single view) | Browse siblings, stopping at folder boundaries |
 | `Ctrl+o` / Open… | Choose an image with the desktop file picker |
+| `Ctrl+v` / Paste Image Path | Validate and open a local path from clipboard text |
 | `Ctrl+r` / Refresh | Rescan the folder and reload the selected image, clearing the cache; an animated GIF restarts from its first frame |
 | `Ctrl+g` / Grid View | Toggle the thumbnail grid (see [Grid view](#grid-view)) |
 | `Space` | Play or pause an animated GIF (ignored for still images and while a header button has focus) |
@@ -540,15 +555,15 @@ Performance acceptance requires explicit user review of the measured tradeoffs.
 
 ## Design notes
 
-- **Decoding:** one active decoder plus only the newest pending foreground request,
-  which takes priority over queued prefetch. Only the next neighbor in the latest
-  direction is prefetched, initially forward. A separate scan worker likewise keeps
-  one active and one newest pending scan.
-- **Cache:** the decoded LRU holds at most two entries and 128 MiB, excluding the
-  displayed image; display plus cache stays within 512 MiB. Hits are checked on the
-  worker by absolute path, file size and modification time, so edits that preserve
-  both need Ctrl+R. GIF frame zero may be retained only as a budgeted LRU entry;
-  neighbor prefetch never changes the foreground document's cache allowance.
+- **Decoding** runs one request at a time. The newest queued foreground request
+  runs before the newest paste validation. Both take priority over prefetch of
+  one neighbor in the latest direction, initially forward. A separate worker
+  keeps one active scan and the newest pending scan.
+- **Cache** holds at most two entries and 128 MiB in LRU order. Display and cache
+  share a 512 MiB budget. The worker checks absolute path, device, inode, size
+  and modification time. Use Ctrl+R for edits that preserve all these values.
+  GIF frame zero may occupy a budgeted LRU entry. Neighbor prefetch leaves the
+  foreground document's cache allowance unchanged.
 - **Animation:** GIF playback requires a protected Images runtime with GIF session
   support. The still frame appears first, then playback uses the sandboxed GIFLIB
   frames with one frame of look-ahead. The canvas swaps frames in place, preserving

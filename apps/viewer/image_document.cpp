@@ -56,7 +56,8 @@ ImageDocument::ImageDocument(Decoder decoder, DirectoryModel::Scanner scanner, P
           [this] { participantFinished(ShutdownParticipant::Directory); });
   connect(&directory_, &DirectoryModel::changed, this, [this] {
     selected_index_ = directory_.indexOf(selected_url_);
-    // Selection emits its own Loading change; scans only update browsing state.
+    emit directoryChanged();
+    emit browsingChanged();
     emit changed();
     maybePrefetch();
   });
@@ -106,33 +107,31 @@ void ImageDocument::open(const QList<QUrl>& urls) {
   if (urls.size() != 1 || !isLocalUrl(urls.first())) {
     ++request_id_;
     loader_.cancel();
-    animation_.stop();
-    orientation_ = 0;
-    information_ = {};
-    emit orientationChanged();
+    clearContent();
     selected_url_ = QUrl{};
-    image_ = {};
-    svg_preview_ = {};
-    svg_data_.reset();
-    svg_size_ = {};
+    selected_index_ = -1;
     file_name_.clear();
     state_ = Error;
     error_ = tr("Open exactly one local image file. Remote URLs are not supported.");
     emit openingFailed(file_name_, error_);
     directory_.clear();
+    emit selectionChanged();
+    emit stateChanged();
+    emit informationChanged();
+    emit orientationChanged();
     emit imageChanged();
     emit previewImageChanged();
     emit changed();
     return;
   }
-  select(normalizedLocalUrl(urls.first()));
+  const auto url = normalizedLocalUrl(urls.first());
+  select(url, directory_.indexOf(url));
   directory_.scan(selected_url_);
 }
 
 void ImageDocument::cancelPastedPath() {
-  if (loader_.cancelTentative()) {
-    ++request_id_;
-  }
+  ++tentative_id_;
+  loader_.cancelTentative();
 }
 
 void ImageDocument::tryOpenPastedPath(const QUrl& url) {
@@ -140,45 +139,65 @@ void ImageDocument::tryOpenPastedPath(const QUrl& url) {
   if (stopping_ || !isLocalUrl(url)) {
     return;
   }
-  ++request_id_;
-  loader_.submit(
-      {
-          .request_id = request_id_,
-          .url = normalizedLocalUrl(url),
-          .cache_epoch = cache_epoch_,
-          .kind = ImageLoader::Kind::Tentative,
-      },
-      state_ != Loading);
+  loader_.submit({
+      .request_id = tentative_id_,
+      .url = normalizedLocalUrl(url),
+      .cache_epoch = cache_epoch_,
+      .kind = ImageLoader::Kind::Tentative,
+  });
 }
 
-void ImageDocument::select(const QUrl& url) {
+void ImageDocument::clearContent() {
   animation_.stop();
-  ++request_id_;
-  loader_.cancel();
   orientation_ = 0;
   information_ = {};
-  emit orientationChanged();
-  selected_url_ = url;
-  selected_index_ = directory_.indexOf(url);
+  sections_.reset();
   image_ = {};
   svg_preview_ = {};
   svg_data_.reset();
   svg_size_ = {};
   error_.clear();
+}
+
+void ImageDocument::beginSelection(const QUrl& url, int index) {
+  const bool changedUrl = url != selected_url_;
+  const bool changedIndex = index != selected_index_;
+  const bool changedState = state_ != Loading;
+  clearContent();
+  selected_url_ = url;
+  selected_index_ = index;
   file_name_ = url.fileName();
   state_ = Loading;
+  if (changedUrl) {
+    emit selectionChanged();
+  }
+  if (changedIndex) {
+    emit browsingChanged();
+  }
+  if (changedState) {
+    emit stateChanged();
+  }
+  emit informationChanged();
+  emit orientationChanged();
   emit imageChanged();
   emit previewImageChanged();
   emit changed();
-  loader_.submit({.request_id = request_id_, .url = url, .cache_epoch = cache_epoch_});
 }
+
+void ImageDocument::select(const QUrl& url, int index) {
+  ++request_id_;
+  loader_.submit({.request_id = request_id_, .url = url, .cache_epoch = cache_epoch_});
+  beginSelection(url, index);
+}
+
 void ImageDocument::navigate(int direction) {
   cancelPastedPath();
   if ((direction < 0 && !canPrevious()) || (direction > 0 && !canNext())) {
     return;
   }
   direction_ = direction;
-  select(directory_.urlAt(selected_index_ + direction));
+  const int index = selected_index_ + direction;
+  select(directory_.urlAt(index), index);
 }
 void ImageDocument::previous() { navigate(-1); }
 void ImageDocument::next() { navigate(1); }
@@ -192,10 +211,11 @@ QString ImageDocument::folderName() const {
 
 void ImageDocument::openFromFolder(const QUrl& url) {
   cancelPastedPath();
-  if (stopping_ || url == selected_url_ || directory_.indexOf(url) < 0) {
+  const int index = directory_.indexOf(url);
+  if (stopping_ || url == selected_url_ || index < 0) {
     return;
   }
-  select(url);
+  select(url, index);
 }
 
 void ImageDocument::refresh() {
@@ -206,37 +226,18 @@ void ImageDocument::refresh() {
   ++cache_epoch_;
   ++thumbnail_generation_;
   emit thumbnailGenerationChanged();
-  select(selected_url_);
+  select(selected_url_, selected_index_);
   directory_.scan(selected_url_);
 }
 
 bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult& result) {
-  const bool valid = request.request_id == request_id_ && result.runtime == HolonightImages::RuntimeStatus::Success &&
-                     result.error.isEmpty() &&
-                     (!result.outcome || *result.outcome == HolonightImages::Outcome::Success) &&
-                     (!result.image.isNull() || result.svg_data);
-
-  if (!valid) {
+  if (request.request_id != tentative_id_ || !result.successful()) {
     return false;
   }
-  animation_.stop();
-  orientation_ = 0;
-  emit orientationChanged();
-  selected_url_ = request.url;
-  selected_index_ = -1;
-  file_name_ = request.url.fileName();
+  ++request_id_;
   direction_ = 1;
-  // Reset canvas content only after validation succeeds, including same-sized images and SVGs.
-  information_ = {};
-  image_ = {};
-  svg_preview_ = {};
-  svg_data_.reset();
-  svg_size_ = {};
-  error_.clear();
-  state_ = Loading;
-  emit imageChanged();
-  emit previewImageChanged();
-  emit changed();
+  // Reset the canvas even when the validated replacement has the same dimensions.
+  beginSelection(request.url, -1);
   ++cache_epoch_;
   ++thumbnail_generation_;
   emit thumbnailGenerationChanged();
@@ -245,7 +246,9 @@ bool ImageDocument::commitPastedPath(const Request& request, const DecodeResult&
 }
 
 void ImageDocument::applyDecoded(DecodeResult result) {
+  const bool success = result.successful();
   information_ = std::move(result.information);
+  sections_.reset();
   image_ = std::move(result.image);
   svg_preview_ = std::move(result.svg_preview);
   svg_data_ = std::move(result.svg_data);
@@ -254,17 +257,24 @@ void ImageDocument::applyDecoded(DecodeResult result) {
   if (result.runtime != HolonightImages::RuntimeStatus::Success) {
     error_ = HolonightFileBrowser::imageRuntimeError(result.runtime);
   } else {
-    error_ = result.outcome ? rasterError(*result.outcome) : std::move(result.error);
+    error_ = result.outcome && result.outcome != HolonightImages::Outcome::Success ? rasterError(*result.outcome)
+                                                                                   : std::move(result.error);
   }
 
-  state_ = (image_.isNull() && !svg_data_) ? Error : Ready;
+  state_ = success ? Ready : Error;
   if (state_ == Error && error_.isEmpty()) {
     error_ = tr("The image could not be decoded.");
   }
   if (state_ == Error) {
+    image_ = {};
+    svg_data_.reset();
+    svg_size_ = {};
     svg_preview_ = {};
     emit openingFailed(file_name_, error_);
   }
+  emit stateChanged();
+  emit informationChanged();
+  emit orientationChanged();
   emit imageChanged();
   emit previewImageChanged();
   emit changed();
@@ -281,10 +291,9 @@ void ImageDocument::complete(const Request& request, DecodeResult result) {
     maybePrefetch();
     return;
   }
-  if (request.kind != ImageLoader::Kind::Prefetch &&
-      (request.request_id == request_id_ || (request.kind != ImageLoader::Kind::Tentative && state_ == Loading &&
-                                             selected_url_ == request.url && !loader_.hasPendingForeground())) &&
-      result.outcome != HolonightImages::Outcome::Cancelled) {
+  if ((request.kind == ImageLoader::Kind::Tentative ||
+       (request.kind == ImageLoader::Kind::Foreground && request.request_id == request_id_)) &&
+      !result.cancelled()) {
     applyDecoded(std::move(result));
   }
   if (request.kind == ImageLoader::Kind::Tentative) {
@@ -325,6 +334,7 @@ void ImageDocument::failIsolatedSvg(const QString& error) {
   svg_preview_ = {};
   svg_size_ = {};
   emit openingFailed(file_name_, error_);
+  emit stateChanged();
   emit previewImageChanged();
   emit changed();
 }
@@ -353,12 +363,19 @@ void ImageDocument::transform(int operation) {
   if (state_ != Ready || stopping_ || operation < 0 || operation > 7) {
     return;
   }
-  orientation_ = ImageOrientation::compose(orientation_, operation);
+  applyTransform(static_cast<TransformOperation>(operation));
+}
+void ImageDocument::applyTransform(TransformOperation operation) {
+  const auto next = ImageOrientation::compose(orientation_, static_cast<int>(operation));
+  if (next == orientation_) {
+    return;
+  }
+  orientation_ = next;
   emit orientationChanged();
   emit changed();
 }
 void ImageDocument::resetTransform() {
-  if (state_ != Ready || stopping_) {
+  if (state_ != Ready || stopping_ || orientation_ == 0) {
     return;
   }
   orientation_ = 0;
@@ -386,7 +403,24 @@ void ImageDocument::copyPath() {
   }
 }
 QList<InformationSection> ImageDocument::informationSections() const {
-  return formatInformationSections(information_, localPath());
+  if (!sections_) {
+    sections_ = formatInformationSections(information_, localPath());
+  }
+  return *sections_;
+}
+
+// The formatter always places File last when present.
+InformationSection ImageDocument::fileSection() const {
+  const auto sections = informationSections();
+  return !sections.isEmpty() && sections.last().key == QLatin1String("File") ? sections.last() : InformationSection{};
+}
+
+QList<InformationSection> ImageDocument::textSections() const {
+  auto sections = informationSections();
+  if (!sections.isEmpty() && sections.constLast().key == QLatin1String("File")) {
+    sections.removeLast();
+  }
+  return sections;
 }
 
 QString ImageDocument::formattedFileSize() const { return formatFileSize(information_.encoded_size); }

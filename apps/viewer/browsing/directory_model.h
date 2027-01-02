@@ -16,7 +16,8 @@ struct DirectoryResult {
   QUrl missing = {};
 };
 bool naturalFileNameLess(const QString& left, const QString& right);
-DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& cancelled);
+using ScanCancellation = std::shared_ptr<const std::atomic_bool>;
+DirectoryResult scanDirectory(const QUrl& selected, const ScanCancellation& cancelled);
 
 // QObject owns identity and disables copying/moving.
 // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
@@ -26,7 +27,7 @@ class DirectoryModel : public QAbstractListModel {
   // Preserve the existing Qt-facing enum type and values.
   // NOLINTNEXTLINE(cppcoreguidelines-use-enum-class,performance-enum-size)
   enum Role { FileNameRole = Qt::UserRole + 1, UrlRole };
-  using Scanner = std::function<DirectoryResult(const QUrl&, const std::atomic_bool&)>;
+  using Scanner = std::function<DirectoryResult(const QUrl&, const ScanCancellation&)>;
   explicit DirectoryModel(QObject* parent = nullptr);
   explicit DirectoryModel(Scanner scanner, QObject* parent = nullptr);
   ~DirectoryModel() override;

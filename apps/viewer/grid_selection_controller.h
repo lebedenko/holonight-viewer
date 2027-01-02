@@ -32,12 +32,14 @@ class GridSelectionController : public QObject {
   Q_INVOKABLE void select(int index);
   Q_INVOKABLE [[nodiscard]] bool canMove(int move) const;
   Q_INVOKABLE void move(int move);
+  void move(GridNavigation::Move move);
   [[nodiscard]] bool canActivate() const;
  signals:
   void changed();
+  void revealRequested();
 
  private:
-  [[nodiscard]] int target(int move) const;
+  [[nodiscard]] int target(GridNavigation::Move move) const;
   QPointer<ImageDocument> document_;
   HolonightFileBrowser::Selection selection_;
   int selected_index_ = -1;

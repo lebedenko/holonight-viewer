@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import Holonight.Controls
 import Holonight.Core
 import HolonightViewer

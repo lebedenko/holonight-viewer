@@ -57,7 +57,7 @@ TEST(ImageLoader, ReplacesPendingWorkAndDeliversOnGuiThreadAfterClearingBusy) {
   loader.submit(request(1));
   ASSERT_TRUE(QTest::qWaitFor([&] { return started.load(); }));
   loader.submit(request(2, ImageLoader::Kind::Prefetch));
-  EXPECT_TRUE(loader.hasPending());
+  EXPECT_FALSE(loader.hasPending());
   loader.submit(request(3));
   loader.submit(request(4));
   release.release();
@@ -146,32 +146,39 @@ TEST(ImageLoader, AcceptedTentativeResultIsAdoptedBeforeTheNextRequest) {
     file.write("fixture");
     return QUrl::fromLocalFile(file.fileName());
   };
-  const auto pasted = makeFile("paste.png");
-  const auto other = makeFile("other.png");
-  ASSERT_FALSE(pasted.isEmpty());
-  ASSERT_FALSE(other.isEmpty());
-  std::atomic_int calls{0};
-  ImageLoader loader(
-      [&](const QUrl&, const std::atomic_bool&) {
-        ++calls;
-        return decoded();
-      },
-      64);
-  int completions = 0;
-  QObject::connect(&loader, &ImageLoader::completed, &loader,
-                   [&](const ImageLoader::Request& value, const DecodeResult& result) {
-                     ++completions;
-                     if (value.kind == ImageLoader::Kind::Tentative) {
-                       loader.retainTentative(value, result, 2);
-                       loader.submit({.request_id = 2, .url = other, .cache_epoch = 2});
-                     } else if (value.request_id == 2) {
-                       loader.submit({.request_id = 3, .url = pasted, .cache_epoch = 2});
-                     }
-                   });
-  loader.submit({.request_id = 1, .url = pasted, .cache_epoch = 1, .kind = ImageLoader::Kind::Tentative});
-  ASSERT_TRUE(QTest::qWaitFor([&] { return completions == 3; }));
-  EXPECT_EQ(calls.load(), 2);
-  EXPECT_EQ(ImageLoaderTestAccess::cacheBudget(loader).second, 48);
+  for (bool replace : {false, true}) {
+    const auto pasted = makeFile("paste.png");
+    const auto other = makeFile("other.png");
+    ASSERT_FALSE(pasted.isEmpty());
+    ASSERT_FALSE(other.isEmpty());
+    std::atomic_int calls{0};
+    ImageLoader loader(
+        [&](const QUrl&, const std::atomic_bool&) {
+          ++calls;
+          return decoded();
+        },
+        64);
+    int completions = 0;
+    QObject::connect(&loader, &ImageLoader::completed, &loader,
+                     [&](const ImageLoader::Request& value, const DecodeResult& result) {
+                       ++completions;
+                       if (value.kind == ImageLoader::Kind::Tentative) {
+                         if (replace) {
+                           QFile file(pasted.toLocalFile());
+                           ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+                           ASSERT_EQ(file.write("different size"), 14);
+                         }
+                         loader.retainTentative(value, result, 2);
+                         loader.submit({.request_id = 2, .url = other, .cache_epoch = 2});
+                       } else if (value.request_id == 2) {
+                         loader.submit({.request_id = 3, .url = pasted, .cache_epoch = 2});
+                       }
+                     });
+    loader.submit({.request_id = 1, .url = pasted, .cache_epoch = 1, .kind = ImageLoader::Kind::Tentative});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return completions == 3; }));
+    EXPECT_EQ(calls.load(), replace ? 3 : 2);
+    EXPECT_EQ(ImageLoaderTestAccess::cacheBudget(loader).second, 48);
+  }
 }
 
 TEST(ImageLoader, RuntimeFailuresNeverPopulateForegroundOrPrefetchCache) {

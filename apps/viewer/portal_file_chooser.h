@@ -4,6 +4,7 @@
 
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusServiceWatcher>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -80,6 +81,7 @@ class PortalFileChooser : public QObject {
   QStringList name_filters_;
   QString current_local_path_;
   State state_ = State::Idle;
+  QDBusServiceWatcher* service_watcher_ = nullptr;
   QString subscribed_path_;
   QDBusPendingCallWatcher* watcher_ = nullptr;
   // Declared after the exporter so an outstanding export is destroyed first.

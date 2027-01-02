@@ -70,7 +70,7 @@ TEST(Directory, OrderingFilteringAndRoles) {
   ASSERT_TRUE(QFile::link(dir.filePath("image2.PNG"), dir.filePath("link.png")));
   ASSERT_TRUE(QFile::link(dir.filePath("folder.png"), dir.filePath("directory-link.png")));
   ASSERT_TRUE(QFile::link(dir.filePath("missing.png"), dir.filePath("dangling.png")));
-  const std::atomic_bool cancel{false};
+  const auto cancel = std::make_shared<std::atomic_bool>(false);
   const auto selected = QUrl::fromLocalFile(dir.filePath("extensionless"));
   const auto result = scanDirectory(selected, cancel);
   ASSERT_TRUE(result.error.isEmpty());
@@ -105,7 +105,7 @@ TEST(Directory, ListsTiffSuffixesInAnyCase) {
   for (const auto& name : {"a.tif", "b.TIF", "c.tiff", "d.TIFF", "e.tifx"}) {
     ASSERT_FALSE(writeFile(dir, QString::fromUtf8(name)).isEmpty());
   }
-  const std::atomic_bool cancel{false};
+  const auto cancel = std::make_shared<std::atomic_bool>(false);
   const auto result = scanDirectory(QUrl::fromLocalFile(dir.filePath("a.tif")), cancel);
   ASSERT_TRUE(result.error.isEmpty());
   QStringList names;
@@ -118,7 +118,7 @@ TEST(Directory, ListsTiffSuffixesInAnyCase) {
 TEST(Directory, BoundedPendingStaleRejectionAndShutdown) {
   std::atomic_int calls{0};
   std::atomic_bool release{false};
-  DirectoryModel model([&](const QUrl& url, const std::atomic_bool&) {
+  DirectoryModel model([&](const QUrl& url, const ScanCancellation&) {
     if (++calls == 1) {
       while (!release.load()) {
         QThread::msleep(1);
@@ -448,7 +448,7 @@ TEST(Directory, RecordsAnExplicitFileThatIsNotOnDisk) {
   ASSERT_TRUE(dir.isValid());
   ASSERT_FALSE(writeFile(dir, "a.png", true).isEmpty());
   ASSERT_FALSE(writeFile(dir, ".hidden.png", true).isEmpty());
-  const std::atomic_bool cancel{false};
+  const auto cancel = std::make_shared<std::atomic_bool>(false);
   const auto gone = QUrl::fromLocalFile(dir.filePath("gone.png"));
   const auto missing = scanDirectory(gone, cancel);
   EXPECT_EQ(missing.missing, gone);
@@ -469,7 +469,7 @@ TEST(Directory, RecordsAnExplicitFileThatIsNotOnDisk) {
 
 TEST(FolderGrid, HidesOnlyTheMissingEntryAndKeepsSourceOrder) {
   const QList<QUrl> urls{QUrl("file:///p/a.png"), QUrl("file:///p/b.png"), QUrl("file:///p/c.png")};
-  DirectoryModel directory([&](const QUrl&, const std::atomic_bool&) {
+  DirectoryModel directory([&](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = urls, .error = {}, .missing = urls[1]};
   });
   FolderGridModel grid(&directory);
@@ -544,7 +544,7 @@ TEST(FolderGrid, OpenFromFolderSelectsWithoutRescanning) {
   }
   std::atomic_int scans{0};
   ImageDocument document([](const QUrl&, const std::atomic_bool&) { return solid(); },
-                         [&](const QUrl&, const std::atomic_bool&) {
+                         [&](const QUrl&, const ScanCancellation&) {
                            ++scans;
                            return DirectoryResult{.urls = urls, .error = {}};
                          });
@@ -572,7 +572,7 @@ TEST(FolderGrid, OpenFromFolderSelectsWithoutRescanning) {
 TEST(FolderGrid, FolderNameHandlesTheRootAndNoDocument) {
   ImageDocument document(
       [](const QUrl&, const std::atomic_bool&) { return solid(); },
-      [](const QUrl& url, const std::atomic_bool&) { return DirectoryResult{.urls = {url}, .error = {}}; });
+      [](const QUrl& url, const ScanCancellation&) { return DirectoryResult{.urls = {url}, .error = {}}; });
   EXPECT_TRUE(document.folderName().isEmpty());
   document.open({QUrl::fromLocalFile("/root-level.png")});
   ASSERT_TRUE(settled(document));

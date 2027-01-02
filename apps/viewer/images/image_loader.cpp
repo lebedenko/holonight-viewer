@@ -19,53 +19,69 @@ ImageLoader::~ImageLoader() {
   thread_.wait();
 }
 
-void ImageLoader::submit(Request request, bool cancelActive) {
-  if (stopping_ || (request.kind == Kind::Prefetch && pending_ && pending_->kind != Kind::Prefetch)) {
+void ImageLoader::submit(Request request) {
+  if (stopping_) {
     return;
   }
-  if (cancelActive && request.kind != Kind::Prefetch && cancellation_) {
-    cancellation_->store(true);
+  switch (request.kind) {
+    case Kind::Foreground:
+      cancel();
+      pending_ = std::move(request);
+      break;
+    case Kind::Tentative:
+      if (pending_ && pending_->kind == Kind::Prefetch) {
+        pending_.reset();
+      }
+      if (cancellation_ && active_ != Kind::Foreground) {
+        cancellation_->store(true);
+      }
+      tentative_ = std::move(request);
+      break;
+    case Kind::Prefetch:
+      if (hasPending() || (busy_ && active_ != Kind::Prefetch)) {
+        return;
+      }
+      pending_ = std::move(request);
+      break;
   }
-  pending_ = std::move(request);
   startPending();
 }
 
 void ImageLoader::cancel() {
   pending_.reset();
+  tentative_.reset();
   if (cancellation_) {
     cancellation_->store(true);
   }
 }
 
-bool ImageLoader::cancelTentative() {
-  const bool pending = pending_ && pending_->kind == Kind::Tentative;
-  if (pending) {
-    pending_.reset();
-  }
-  if (tentative_active_ && cancellation_) {
+void ImageLoader::cancelTentative() {
+  tentative_.reset();
+  if (cancellation_ && active_ == Kind::Tentative) {
     cancellation_->store(true);
   }
-  return tentative_active_ || pending;
 }
 
 void ImageLoader::startPending() {
-  if (busy_ || delivering_ || !pending_ || stopping_) {
+  if (busy_ || delivering_ || !hasPending() || stopping_) {
     return;
   }
-  const auto request = *pending_;
-  pending_.reset();
+  auto& next = pending_ ? pending_ : tentative_;
+  const auto request = std::move(*next);
+  next.reset();
   busy_ = true;
-  tentative_active_ = request.kind == Kind::Tentative;
+  active_ = request.kind;
   cancellation_ = std::make_shared<std::atomic_bool>(false);
   const auto cancel = cancellation_;
   QMetaObject::invokeMethod(worker_, [this, request, cancel] { decodeRequest(request, cancel); }, Qt::QueuedConnection);
 }
 
-void ImageLoader::decodeRequest(const Request& request, const std::shared_ptr<std::atomic_bool>& cancel) {
+void ImageLoader::decodeRequest(Request request, const std::shared_ptr<std::atomic_bool>& cancel) {
   if (request.kind == Kind::Tentative) {
     DecodeResult result;
     const QFileInfo info(request.url.toLocalFile());
     if (!cancel->load() && info.isFile() && info.isReadable()) {
+      request.identity = DecodedImageCache::metadata(request.url).identity;
       result = decoder_(request.url, *cancel);
     }
     QMetaObject::invokeMethod(
@@ -103,8 +119,7 @@ void ImageLoader::decodeRequest(const Request& request, const std::shared_ptr<st
     // A neighbor's format and size must never change the foreground reservation.
     cache_.setLimit(retained_budget_ - ((gif ? 2 : 1) * result.image.sizeInBytes()));
   }
-  if (!cancel->load() && result.runtime == HolonightImages::RuntimeStatus::Success && result.error.isEmpty() &&
-      (!result.outcome || result.outcome == HolonightImages::Outcome::Success) && !result.image.isNull()) {
+  if (!cancel->load() && result.cacheable()) {
     if (request.kind == Kind::Prefetch || gif) {
       // Frame zero may be reused, but it must fit in the LRU rather than stay alive as an extra displayed frame.
       cache_.put(std::move(*entry));
@@ -124,13 +139,15 @@ void ImageLoader::decodeRequest(const Request& request, const std::shared_ptr<st
 }
 
 void ImageLoader::retainTentative(const Request& request, const DecodeResult& result, quint64 epoch) {
-  if (stopping_ || result.runtime != HolonightImages::RuntimeStatus::Success || !result.error.isEmpty() ||
-      (result.outcome && result.outcome != HolonightImages::Outcome::Success)) {
+  if (stopping_ || !result.successful()) {
     return;
   }
-  auto entry = DecodedImageCache::metadata(request.url);
-  entry.image = result.image;
-  entry.information = result.information;
+  CachedImage entry{
+      .url = request.url,
+      .identity = request.identity,
+      .image = result.image,
+      .information = result.information,
+  };
   QMetaObject::invokeMethod(
       worker_,
       [this, epoch, entry = std::move(entry)] mutable {
@@ -139,7 +156,7 @@ void ImageLoader::retainTentative(const Request& request, const DecodeResult& re
         worker_cache_epoch_ = epoch;
         const bool gif = entry.information.format == QLatin1String("GIF");
         cache_.setLimit(retained_budget_ - ((gif ? 2 : 1) * entry.image.sizeInBytes()));
-        if (!entry.image.isNull()) {
+        if (!entry.image.isNull() && DecodedImageCache::valid(entry)) {
           if (gif) {
             cache_.put(std::move(entry));
           } else {
@@ -152,14 +169,13 @@ void ImageLoader::retainTentative(const Request& request, const DecodeResult& re
 
 void ImageLoader::complete(const Request& request, DecodeResult result, bool cancelled) {
   busy_ = false;
-  tentative_active_ = false;
   cancelled = cancelled || (cancellation_ && cancellation_->load());
   cancellation_.reset();
   if (stopping_) {
     thread_.quit();
     return;
   }
-  cancelled = cancelled || result.runtime == HolonightImages::RuntimeStatus::Cancelled;
+  cancelled = cancelled || result.cancelled();
   if (cancelled && result.runtime != HolonightImages::RuntimeStatus::CleanupFailure) {
     result = {};
     result.outcome = HolonightImages::Outcome::Cancelled;

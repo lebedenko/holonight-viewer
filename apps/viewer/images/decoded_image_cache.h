@@ -2,17 +2,25 @@
 
 #include "image_information.h"
 
-#include <QDateTime>
 #include <QImage>
 #include <QUrl>
+#include <QtTypes>
 
 #include <list>
 #include <optional>
 
+struct FileIdentity {
+  quint64 device = 0;
+  quint64 inode = 0;
+  qint64 size = -1;
+  qint64 modified = 0;
+  qint64 nanoseconds = 0;
+  bool operator==(const FileIdentity&) const = default;
+};
+
 struct CachedImage {
   QUrl url;
-  qint64 size = -1;
-  QDateTime modified;
+  FileIdentity identity;
   QImage image;
   ImageInformation information;
 };

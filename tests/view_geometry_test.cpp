@@ -45,13 +45,16 @@ TEST(ViewGeometry, AnchoredZoomAndPanConstraints) {
   }
   EXPECT_NEAR(view.magnification(), 1, 1e-12);
   EXPECT_NEAR((view.center() - QPointF(500, 400)).manhattanLength(), 0, 1e-9);
-  view.pan({1e6, 1e6});
+  EXPECT_TRUE(view.pan({1e6, 1e6}));
+  EXPECT_FALSE(view.pan({1e6, 1e6}));
   EXPECT_EQ(view.rect().topLeft(), QPointF(0, 0));
   view.pan({-1e6, -1e6});
   EXPECT_EQ(view.rect().bottomRight(), QPointF(400, 300));
   view.fit();
   const auto fitted = view.rect();
-  view.pan({50, 50});
+  EXPECT_FALSE(view.pan({50, 50}));
+  EXPECT_TRUE(view.zoom(1, {0, 0}));
+  EXPECT_FALSE(view.zoom(1, {0, 0}));
   EXPECT_EQ(view.rect(), fitted);
   view.zoom(0.5, {0, 0});
   EXPECT_EQ(view.center(), QPointF(500, 400));
@@ -65,11 +68,13 @@ TEST(ViewGeometry, BoundsReplacementAndInvalidInputs) {
   EXPECT_DOUBLE_EQ(view.magnification(), 0.01);
   view.zoom(1e9, {200, 150});
   EXPECT_DOUBLE_EQ(view.magnification(), 32);
+  EXPECT_FALSE(view.zoom(2, {10, 10}));
   const auto center = view.center();
   view.setViewport({0, 0}, 1.5);
   view.actualSize();
   EXPECT_EQ(view.center(), center);
   EXPECT_DOUBLE_EQ(view.magnification(), 32);
+  EXPECT_FALSE(view.zoom(2, {10, 10}));
   view.setViewport({400, 300}, 1);
   const auto before = view.rect();
   view.zoom(-1, {0, 0});

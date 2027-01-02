@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import HolonightViewer
-import Holonight.Core
 import Holonight.Controls
 
 Item {
@@ -107,7 +106,7 @@ Item {
     ])
 
     // Measured width of each hint, indexed like `hints`.
-    property var hintWidths: []
+    property list<real> hintWidths: []
     // Longest prefix of hints that fits; the last hint (Help) is always shown.
     readonly property int fittingCount: {
         const last = root.hints.length - 1;
@@ -125,6 +124,8 @@ Item {
     }
 
     function reportWidth(index: int, width: real): void {
+        if (root.hintWidths[index] === width)
+            return;
         const widths = root.hintWidths.slice();
         widths[index] = width;
         root.hintWidths = widths;

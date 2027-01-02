@@ -2,24 +2,29 @@
 
 #include "local_url.h"
 
-#include <QFileInfo>
+#include <QFile>
 
 #include <algorithm>
+#include <sys/stat.h>
 
 CachedImage DecodedImageCache::metadata(const QUrl& url) {
   const auto normalized = normalizedLocalUrl(url);
-  const QFileInfo info(normalized.toLocalFile());
-  return {
-      .url = normalized,
-      .size = info.isFile() ? info.size() : -1,
-      .modified = info.lastModified(),
-      .image = {},
-      .information = {},
-  };
+  CachedImage entry;
+  entry.url = normalized;
+  struct stat info{};
+  if (::stat(QFile::encodeName(normalized.toLocalFile()).constData(), &info) == 0 && S_ISREG(info.st_mode)) {
+    entry.identity = {
+        .device = info.st_dev,
+        .inode = info.st_ino,
+        .size = info.st_size,
+        .modified = info.st_mtim.tv_sec,
+        .nanoseconds = info.st_mtim.tv_nsec,
+    };
+  }
+  return entry;
 }
 bool DecodedImageCache::valid(const CachedImage& entry) {
-  const auto current = metadata(entry.url);
-  return current.size >= 0 && current.size == entry.size && current.modified == entry.modified;
+  return entry.identity.size >= 0 && metadata(entry.url).identity == entry.identity;
 }
 std::optional<CachedImage> DecodedImageCache::take(const QUrl& url) {
   const auto normalized = normalizedLocalUrl(url);

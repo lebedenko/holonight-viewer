@@ -5,6 +5,8 @@
 #include "image_document.h"
 
 #include <QPointer>
+
+#include <array>
 class ViewerController : public QObject {
   Q_OBJECT
   QML_ELEMENT
@@ -44,6 +46,7 @@ class ViewerController : public QObject {
   Q_INVOKABLE void enterGrid();
   Q_INVOKABLE void leaveGrid();
   Q_INVOKABLE void toggleGrid();
+  Q_INVOKABLE void selectGridIndex(int index);
   Q_INVOKABLE void moveSelection(int move);
   Q_INVOKABLE void activateSelection();
   Q_INVOKABLE void togglePlayback();
@@ -53,6 +56,8 @@ class ViewerController : public QObject {
 
  private:
   void updateSuspension();
+  void publishChanges();
+  std::array<bool, 10> published_{};
   QPointer<ImageDocument> document_;
   GridSelectionController* selection_ = nullptr;
   bool grid_mode_ = false;

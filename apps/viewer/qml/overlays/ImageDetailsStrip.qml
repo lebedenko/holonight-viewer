@@ -40,49 +40,45 @@ Rectangle {
         Flow {
             id: metadata
             readonly property real naturalWidth: {
-                let total = Math.max(0, metadataSections.count - 1) * spacing;
-                for (let i = 0; i < metadataSections.count; ++i) {
-                    const section = metadataSections.itemAt(i);
-                    if (section)
-                        total += section.implicitWidth;
+                let total = 0;
+                for (const item of children) {
+                    if (item.visible)
+                        total += item.implicitWidth + spacing;
                 }
-                return total;
+                return Math.max(0, total - spacing);
             }
             width: Math.min(naturalWidth, detailsFlow.width)
             spacing: 12
-            Repeater {
-                id: metadataSections
-                model: {
-                    const sections = [];
-                    sections.push(qsTranslate("Main", "%1 × %2").arg(strip.document.transformedDimensions.width).arg(strip.document.transformedDimensions.height));
-                    sections.push(strip.document.formattedFileSize);
-                    sections.push(qsTranslate("Main", "%1%").arg(Number(strip.magnification * 100).toLocaleString(Qt.locale(), 'f', strip.magnification < 0.01 ? 4 : 1)));
-                    sections.push(qsTranslate("Main", "%1 / %2").arg(strip.document.position).arg(strip.document.count));
-                    if (strip.document.animation.animated) {
-                        sections.push(qsTranslate("Main", "Animated"), strip.document.animation.playing ? qsTranslate("Main", "Playing") : qsTranslate("Main", "Paused"));
-                        if (strip.document.animation.frameCount > 0)
-                            sections.push(qsTranslate("Main", "%1 frames").arg(strip.document.animation.frameCount));
-                    }
-                    return sections;
-                }
-                RowLayout {
-                    id: section
-                    required property string modelData
-                    width: Math.min(implicitWidth, metadata.width)
-                    spacing: 12
-                    HnSeparator {
-                        orientation: Qt.Vertical
-                        Layout.fillHeight: true
-                    }
-                    HnLabel {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        rawText: section.modelData
-                        textFormat: Text.PlainText
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: rawText
-                    }
-                }
+            MetadataItem {
+                availableWidth: metadata.width
+                value: qsTranslate("Main", "%1 × %2").arg(strip.document.transformedDimensions.width).arg(strip.document.transformedDimensions.height)
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                value: strip.document.formattedFileSize
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                value: qsTranslate("Main", "%1%").arg(Number(strip.magnification * 100).toLocaleString(Qt.locale(), 'f', strip.magnification < 0.01 ? 4 : 1))
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                value: qsTranslate("Main", "%1 / %2").arg(strip.document.position).arg(strip.document.count)
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                visible: strip.document.animation.animated
+                value: qsTranslate("Main", "Animated")
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                visible: strip.document.animation.animated
+                value: strip.document.animation.playing ? qsTranslate("Main", "Playing") : qsTranslate("Main", "Paused")
+            }
+            MetadataItem {
+                availableWidth: metadata.width
+                visible: strip.document.animation.animated && strip.document.animation.frameCount > 0
+                value: qsTranslate("Main", "%1 frames").arg(strip.document.animation.frameCount)
             }
         }
         HnLabel {
@@ -93,6 +89,25 @@ Rectangle {
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
             rawText: strip.document.animation.failureNotice
+            Accessible.role: Accessible.StaticText
+            Accessible.name: rawText
+        }
+    }
+    component MetadataItem: RowLayout {
+        id: section
+        required property string value
+        required property real availableWidth
+        width: Math.min(implicitWidth, availableWidth)
+        spacing: 12
+        HnSeparator {
+            orientation: Qt.Vertical
+            Layout.fillHeight: true
+        }
+        HnLabel {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            rawText: section.value
+            textFormat: Text.PlainText
             Accessible.role: Accessible.StaticText
             Accessible.name: rawText
         }

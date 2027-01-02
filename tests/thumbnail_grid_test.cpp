@@ -230,7 +230,7 @@ void settle() {
 // NOLINTNEXTLINE(cppcoreguidelines-special-member-functions)
 struct GridFixture {
   GridFixture()
-      : urls(std::make_shared<QList<QUrl>>()), document(solidDecode, [this](const QUrl&, const std::atomic_bool&) {
+      : urls(std::make_shared<QList<QUrl>>()), document(solidDecode, [this](const QUrl&, const ScanCancellation&) {
           {
             QMutexLocker lock(&scanMutex);
             while (scanBlocked) {
@@ -284,6 +284,7 @@ Item {
         anchors.fill: parent
         model: document.folder
         selectionController: selection
+        onSelectionRequested: index => selection.select(index)
         scanning: document.scanning
     }
 })",

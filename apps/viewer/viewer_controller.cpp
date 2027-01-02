@@ -26,19 +26,29 @@ void ViewerController::setDocument(ImageDocument* document) {
       document_ = nullptr;
       grid_mode_ = false;
       emit documentChanged();
-      emit changed();
+      publishChanges();
     });
     connect(document, &ImageDocument::pastedPathOpened, this, [this] {
       grid_mode_ = false;
       updateSuspension();
-      emit changed();
+      publishChanges();
     });
-    connect(document, &ImageDocument::changed, this, &ViewerController::changed);
-    connect(selection_, &GridSelectionController::changed, this, &ViewerController::changed);
+    connect(document, &ImageDocument::changed, this, &ViewerController::publishChanges);
+    connect(selection_, &GridSelectionController::changed, this, &ViewerController::publishChanges);
   }
   updateSuspension();
   emit documentChanged();
-  emit changed();
+  publishChanges();
+}
+void ViewerController::publishChanges() {
+  const std::array current{
+      gridMode(),   modalActive(), windowSuspended(),    canEnterGrid(), canToggleGrid(),
+      canInspect(), hasPath(),     canShowInformation(), canPrevious(),  canNext(),
+  };
+  if (current != published_) {
+    published_ = current;
+    emit changed();
+  }
 }
 void ViewerController::updateSuspension() {
   if (!document_) {
@@ -53,7 +63,7 @@ void ViewerController::setModalActive(bool active) {
   }
   modal_active_ = active;
   updateSuspension();
-  emit changed();
+  publishChanges();
 }
 void ViewerController::setWindowSuspended(bool suspended) {
   if (window_suspended_ == suspended) {
@@ -61,7 +71,7 @@ void ViewerController::setWindowSuspended(bool suspended) {
   }
   window_suspended_ = suspended;
   updateSuspension();
-  emit changed();
+  publishChanges();
 }
 bool ViewerController::hasPath() const { return document_ && !modal_active_ && !document_->localPath().isEmpty(); }
 bool ViewerController::canEnterGrid() const {
@@ -88,7 +98,7 @@ void ViewerController::open(const QList<QUrl>& urls) {
   grid_mode_ = false;
   updateSuspension();
   document_->open(urls);
-  emit changed();
+  publishChanges();
 }
 void ViewerController::browse(int direction) {
   if (direction < 0 ? !canPrevious() : !canNext()) {
@@ -96,7 +106,7 @@ void ViewerController::browse(int direction) {
   }
   if (grid_mode_) {
     document_->cancelPastedPath();
-    selection_->move(static_cast<int>(direction < 0 ? GridNavigation::Move::Previous : GridNavigation::Move::Next));
+    selection_->move(direction < 0 ? GridNavigation::Move::Previous : GridNavigation::Move::Next);
   } else if (direction < 0) {
     document_->previous();
   } else {
@@ -122,7 +132,7 @@ void ViewerController::enterGrid() {
   grid_mode_ = true;
   selection_->enter(document_->url());
   updateSuspension();
-  emit changed();
+  publishChanges();
 }
 void ViewerController::leaveGrid() {
   if (modal_active_ || !grid_mode_) {
@@ -130,7 +140,7 @@ void ViewerController::leaveGrid() {
   }
   grid_mode_ = false;
   updateSuspension();
-  emit changed();
+  publishChanges();
 }
 void ViewerController::toggleGrid() {
   if (grid_mode_) {
@@ -139,10 +149,18 @@ void ViewerController::toggleGrid() {
     enterGrid();
   }
 }
-void ViewerController::moveSelection(int move) {
-  if (document_ && selection_ != nullptr && grid_mode_ && !modal_active_) {
+void ViewerController::selectGridIndex(int index) {
+  if (document_ && selection_ != nullptr && grid_mode_ && !modal_active_ && !document_->scanning() && index >= 0 &&
+      index < document_->folder()->count()) {
     document_->cancelPastedPath();
-    selection_->move(move);
+    selection_->select(index);
+  }
+}
+void ViewerController::moveSelection(int move) {
+  if (document_ && selection_ != nullptr && grid_mode_ && !modal_active_ && !document_->scanning() &&
+      GridNavigation::valid(move)) {
+    document_->cancelPastedPath();
+    selection_->move(static_cast<GridNavigation::Move>(move));
   }
 }
 void ViewerController::activateSelection() {

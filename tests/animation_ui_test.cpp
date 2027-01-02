@@ -365,7 +365,7 @@ Item {
   const auto delegates = [&] {
     QList<QPointer<QObject>> items;
     const auto collect = [&](auto&& self, QQuickItem* item) -> void {
-      if (item->property("modelData").isValid()) {
+      if (item->property("availableWidth").isValid() && item->property("value").isValid()) {
         items.append(item);
       }
       for (auto* child : item->childItems()) {
@@ -380,6 +380,9 @@ Item {
     strip->setProperty("shown", shown);
     const auto before = delegates();
     ASSERT_EQ(before.size(), 7);
+    const auto zoom = before.at(2)->property("value");
+    strip->setProperty("magnification", shown ? 2.0 : 3.0);
+    EXPECT_NE(zoom, before.at(2)->property("value"));
     clock->advance(700);
     EXPECT_EQ(delegates(), before);
     for (const auto& item : before) {
@@ -387,9 +390,10 @@ Item {
     }
   }
   document.animation()->toggle();
-  EXPECT_EQ(delegates().at(5)->property("modelData").toString(), "Paused");
+  EXPECT_EQ(delegates().at(5)->property("value").toString(), "Paused");
   document.animation()->toggle();
-  EXPECT_EQ(delegates().at(5)->property("modelData").toString(), "Playing");
+  EXPECT_EQ(delegates().at(5)->property("value").toString(), "Playing");
   document.animation()->stop();
-  EXPECT_EQ(delegates().size(), 4);
+  EXPECT_EQ(delegates().size(), 7);
+  EXPECT_FALSE(delegates().at(5)->property("visible").toBool());
 }

@@ -216,33 +216,35 @@ TEST(Document, LimitsAndCancellation) {
 }
 
 TEST(Document, OnlyNewestPendingRequestRuns) {
-  std::atomic_bool release{false};
+  QSemaphore entered;
+  QSemaphore release;
   std::atomic_int started{0};
-  ImageDocument document([&](const QUrl&, const std::atomic_bool&) {
-    const auto invocation = ++started;
-    if (invocation == 1) {
-      while (!release.load()) {
-        QThread::msleep(1);
-      }
-    }
-    return solidResult();
-  });
-  const auto cleanup = qScopeGuard([&] { release.store(true); });
+  ImageDocument document(
+      [&](const QUrl&, const std::atomic_bool&) {
+        if (++started == 1) {
+          entered.release();
+          release.acquire();
+        }
+        return solidResult();
+      },
+      // No speculative neighbors from fixtures created by other tests.
+      [](const QUrl& url, const ScanCancellation&) { return DirectoryResult{.urls = {url}, .error = {}}; });
+  const auto cleanup = qScopeGuard([&] { release.release(); });
   int presentations = 0;
-  QObject::connect(&document, &ImageDocument::changed, [&] {
+  QObject::connect(&document, &ImageDocument::stateChanged, [&] {
     if (document.state() == ImageDocument::Ready) {
       ++presentations;
     }
   });
   const auto url = QUrl::fromLocalFile(fixturePath("first.png"));
   document.open({url});
-  ASSERT_TRUE(QTest::qWaitFor([&] { return started.load() == 1; }));
+  ASSERT_TRUE(entered.tryAcquire(1, 5000));
   for (int i = 0; i < 1000; ++i) {
     document.open({QUrl::fromLocalFile(fixturePath(QString::number(i) + ".png"))});
   }
   EXPECT_EQ(started.load(), 1);
   EXPECT_EQ(document.fileName(), "999.png");
-  release.store(true);
+  release.release();
   ASSERT_TRUE(settled(document));
   EXPECT_EQ(started.load(), 2);
   EXPECT_EQ(presentations, 1);
@@ -336,7 +338,7 @@ TEST(Document, FailureEventsIgnoreDirectoryChangesAndRepeatPerRequest) {
       [](const QUrl&, const std::atomic_bool&) {
         return DecodeResult{.image = {}, .error = "expected failure", .information = {}, .svg_data = {}};
       },
-      [&](const QUrl&, const std::atomic_bool&) {
+      [&](const QUrl&, const ScanCancellation&) {
         scan_started.store(true);
         while (!release_scan.load()) {
           QThread::msleep(1);
@@ -390,7 +392,7 @@ TEST(Document, SuccessfulTransformsAndPrefetchFailuresDoNotReportOpeningFailures
             .outcome = HolonightImages::Outcome::IoFailure,
         };
       },
-      [&](const QUrl&, const std::atomic_bool&) { return DirectoryResult{.urls = {selected, neighbor}, .error = {}}; });
+      [&](const QUrl&, const ScanCancellation&) { return DirectoryResult{.urls = {selected, neighbor}, .error = {}}; });
   QSignalSpy failures(&document, &ImageDocument::openingFailed);
   document.open({selected});
   ASSERT_TRUE(settled(document));
@@ -543,7 +545,7 @@ TEST(Document, GifReservationSurvivesStillNeighborPrefetchAndReleasesFrameZero) 
             .svg_data = {},
         };
       },
-      [&](const QUrl&, const std::atomic_bool&) { return DirectoryResult{.urls = {gifUrl, pngUrl}, .error = {}}; },
+      [&](const QUrl&, const ScanCancellation&) { return DirectoryResult{.urls = {gifUrl, pngUrl}, .error = {}}; },
       {
           .clock = std::move(clock),
           .source = [&] { return std::make_unique<FakeFrameSource>(script); },
@@ -604,7 +606,7 @@ TEST(Document, GifFrameZeroIsReusedWhenItFitsTheRetainedBudget) {
             .svg_data = {},
         };
       },
-      [&](const QUrl&, const std::atomic_bool&) { return DirectoryResult{.urls = {gifUrl, pngUrl}, .error = {}}; },
+      [&](const QUrl&, const ScanCancellation&) { return DirectoryResult{.urls = {gifUrl, pngUrl}, .error = {}}; },
       {
           .clock = std::make_unique<ManualPlaybackClock>(),
           .source = [&] { return std::make_unique<FakeFrameSource>(script); },
@@ -882,7 +884,7 @@ TEST(Document, QuietMetadataFailuresSurviveCacheReuseAndResetOnSelection) {
         }
         return result;
       },
-      [&](const QUrl&, const std::atomic_bool&) { return DirectoryResult{.urls = {first, second}, .error = {}}; });
+      [&](const QUrl&, const ScanCancellation&) { return DirectoryResult{.urls = {first, second}, .error = {}}; });
   QSignalSpy failures(&document, &ImageDocument::openingFailed);
   document.open({first});
   EXPECT_FALSE(document.information().exif.outcome);
@@ -1126,7 +1128,7 @@ TEST(Document, PastedValidationIsDecodedOnceAndStaleResultsAreDiscarded) {
         release.acquire();
         return solidResult();
       },
-      [](const QUrl&, const std::atomic_bool&) { return DirectoryResult{}; });
+      [](const QUrl&, const ScanCancellation&) { return DirectoryResult{}; });
   const auto unblock = qScopeGuard([&] { release.release(10); });
   QSignalSpy success(&document, &ImageDocument::pastedPathOpened);
   document.tryOpenPastedPath(first);
@@ -1218,7 +1220,7 @@ TEST(PastedPath, GridNavigationDiscardsPendingValidation) {
         }
         return solidResult();
       },
-      [url](const QUrl&, const std::atomic_bool&) { return DirectoryResult{.urls = {url}, .error = {}}; });
+      [url](const QUrl&, const ScanCancellation&) { return DirectoryResult{.urls = {url}, .error = {}}; });
   const auto unblock = qScopeGuard([&] { release.release(10); });
   ViewerController controller;
   controller.setDocument(&document);
@@ -1226,11 +1228,25 @@ TEST(PastedPath, GridNavigationDiscardsPendingValidation) {
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready && !document.scanning(); }));
   controller.enterGrid();
   ASSERT_TRUE(controller.gridMode());
+  QSignalSpy gridChanges(controller.selection(), &GridSelectionController::changed);
+  QSignalSpy metadata(&document, &ImageDocument::informationChanged);
+  QSignalSpy state(&document, &ImageDocument::stateChanged);
+  QSignalSpy orientation(&document, &ImageDocument::orientationChanged);
+  document.transform(ImageDocument::RotateClockwise);
+  EXPECT_EQ(orientation.size(), 1);
+  EXPECT_TRUE(gridChanges.isEmpty());
+  EXPECT_TRUE(metadata.isEmpty());
+  EXPECT_TRUE(state.isEmpty());
   block.store(true);
   QSignalSpy success(&document, &ImageDocument::pastedPathOpened);
   document.tryOpenPastedPath(url);
   ASSERT_TRUE(entered.tryAcquire(1, 1000));
   controller.moveSelection(static_cast<int>(GridNavigation::Move::Next));
+  release.release();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return !ImageDocumentTestAccess::busy(document); }));
+  document.tryOpenPastedPath(url);
+  ASSERT_TRUE(entered.tryAcquire(1, 1000));
+  controller.selectGridIndex(0);
   release.release();
   ASSERT_TRUE(QTest::qWaitFor([&] { return !ImageDocumentTestAccess::busy(document); }));
   EXPECT_EQ(success.count(), 0);
@@ -1250,7 +1266,7 @@ TEST(Document, SvgNeighborsAreDecodedOnlyOnForegroundSelection) {
           }
           return solidResult();
         },
-        [&](const QUrl&, const std::atomic_bool&) {
+        [&](const QUrl&, const ScanCancellation&) {
           return DirectoryResult{.urls = {selected, neighbor}, .error = {}};
         });
     document.open({selected});
@@ -1263,5 +1279,36 @@ TEST(Document, SvgNeighborsAreDecodedOnlyOnForegroundSelection) {
     ASSERT_TRUE(settled(document));
     EXPECT_EQ(document.url(), neighbor);
     EXPECT_EQ(calls.load(), 1);
+  }
+}
+
+TEST(Document, PendingForegroundSurvivesFailedOrCancelledPaste) {
+  const auto first = writeFixture("blocked.png", "first");
+  const auto next = writeFixture("replacement.png", "second");
+  const auto paste = writeFixture("invalid-paste.png", "bad");
+  for (bool cancel : {false, true}) {
+    QSemaphore entered;
+    QSemaphore release;
+    ImageDocument document(
+        [&](const QUrl& url, const std::atomic_bool&) {
+          if (url == first) {
+            entered.release();
+            release.acquire();
+          }
+          return url == paste ? DecodeResult{} : solidResult();
+        },
+        [](const QUrl& url, const ScanCancellation&) { return DirectoryResult{.urls = {url}, .error = {}}; });
+    const auto unblock = qScopeGuard([&] { release.release(); });
+    document.open({first});
+    ASSERT_TRUE(entered.tryAcquire(1, 5000));
+    document.open({next});
+    document.tryOpenPastedPath(paste);
+    if (cancel) {
+      document.cancelPastedPath();
+    }
+    release.release();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !ImageDocumentTestAccess::busy(document); }));
+    EXPECT_EQ(document.state(), ImageDocument::Ready);
+    EXPECT_EQ(document.url(), next);
   }
 }

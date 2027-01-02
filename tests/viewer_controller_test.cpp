@@ -15,7 +15,7 @@
 
 TEST(ViewerController, SelectionSurvivesRefreshAndFallsBackWhenRemoved) {
   auto urls = photos(5);
-  ImageDocument document(solidDecode, [&urls](const QUrl&, const std::atomic_bool&) {
+  ImageDocument document(solidDecode, [&urls](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = urls, .error = {}, .missing = {}};
   });
   ViewerController controller;
@@ -43,7 +43,7 @@ TEST(ViewerController, SelectionSurvivesRefreshAndFallsBackWhenRemoved) {
 }
 
 TEST(ViewerController, GridAndModalSuspendPlaybackAndGateCommands) {
-  ImageDocument document(solidDecode, [](const QUrl&, const std::atomic_bool&) {
+  ImageDocument document(solidDecode, [](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = photos(3), .error = {}, .missing = {}};
   });
   ViewerController controller;
@@ -112,9 +112,9 @@ TEST(WindowKeyRouter, ExplicitTargetsIgnoreNamesSkipDisabledAndSurviveDestructio
 TEST(ViewerController, OverlappingScansPublishOnlyScanningUntilTheLatestListing) {
   std::atomic_bool blocked{true};
   std::atomic_int scans{0};
-  ImageDocument document(solidDecode, [&](const QUrl&, const std::atomic_bool& cancelled) {
+  ImageDocument document(solidDecode, [&](const QUrl&, const ScanCancellation& cancelled) {
     ++scans;
-    while (blocked.load() && !cancelled.load()) {
+    while (blocked.load() && !cancelled->load()) {
       QThread::yieldCurrentThread();
     }
     return DirectoryResult{.urls = photos(4), .error = {}, .missing = {}};
@@ -145,7 +145,7 @@ TEST(ViewerController, OverlappingScansPublishOnlyScanningUntilTheLatestListing)
 
 TEST(ViewerController, EmptyAndErrorListingsDisableActivationAndAcceptedOpenLeavesGrid) {
   bool empty = false;
-  ImageDocument document(solidDecode, [&](const QUrl&, const std::atomic_bool&) {
+  ImageDocument document(solidDecode, [&](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{
         .urls = empty ? QList<QUrl>{} : photos(2),
         .error = empty ? QStringLiteral("Unreadable") : QString{},
@@ -171,7 +171,7 @@ TEST(ViewerController, EmptyAndErrorListingsDisableActivationAndAcceptedOpenLeav
 }
 
 TEST(ViewerController, NamedTransformsKeepCompositionAndRejectInvalidIntegers) {
-  ImageDocument document(solidDecode, [](const QUrl&, const std::atomic_bool&) { return DirectoryResult{}; });
+  ImageDocument document(solidDecode, [](const QUrl&, const ScanCancellation&) { return DirectoryResult{}; });
   document.open({photo(1)});
   ASSERT_TRUE(QTest::qWaitFor([&] { return document.state() == ImageDocument::Ready; }));
   document.transform(ImageDocument::RotateClockwise);
@@ -283,7 +283,7 @@ TEST(WindowKeyRouter, MouseButtonsEmitOncePerPressAndLeaveOtherButtonsAlone) {
 }
 
 TEST(ViewerController, DocumentDestructionClearsGridAndNotifies) {
-  auto document = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const std::atomic_bool&) {
+  auto document = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = photos(3), .error = {}, .missing = {}};
   });
   ViewerController controller;
@@ -319,7 +319,7 @@ TEST(GridSelectionController, NullAndDestroyedDocumentsDisableCommands) {
   EXPECT_EQ(empty.selectedIndex(), -1);
   empty.move(static_cast<int>(GridNavigation::Move::Last));
   EXPECT_FALSE(empty.canActivate());
-  auto document = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const std::atomic_bool&) {
+  auto document = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = photos(3), .error = {}, .missing = {}};
   });
   document->open({photo(2)});
@@ -343,10 +343,10 @@ TEST(GridSelectionController, NullAndDestroyedDocumentsDisableCommands) {
 }
 
 TEST(ViewerController, ReplacementDisconnectsOldDocumentLifetime) {
-  auto old = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const std::atomic_bool&) {
+  auto old = std::make_unique<ImageDocument>(solidDecode, [](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = photos(3), .error = {}, .missing = {}};
   });
-  ImageDocument replacement(solidDecode, [](const QUrl&, const std::atomic_bool&) {
+  ImageDocument replacement(solidDecode, [](const QUrl&, const ScanCancellation&) {
     return DirectoryResult{.urls = photos(3), .error = {}, .missing = {}};
   });
   ViewerController controller;

@@ -24,17 +24,17 @@ class ImageLoader : public QObject {
     QUrl url;
     quint64 cache_epoch = 0;
     Kind kind = Kind::Foreground;
+    FileIdentity identity = {};
   };
   explicit ImageLoader(Decoder decoder, qint64 retainedBytes, QObject* parent = nullptr);
   ~ImageLoader() override;
-  void submit(Request request, bool cancelActive = true);
+  void submit(Request request);
   void cancel();
-  bool cancelTentative();
+  void cancelTentative();
   void retainTentative(const Request& request, const DecodeResult& result, quint64 epoch);
   void shutdown();
   [[nodiscard]] bool busy() const { return busy_; }
-  [[nodiscard]] bool hasPending() const { return pending_.has_value(); }
-  [[nodiscard]] bool hasPendingForeground() const { return pending_ && pending_->kind == Kind::Foreground; }
+  [[nodiscard]] bool hasPending() const { return pending_ || tentative_; }
  signals:
   void completed(ImageLoader::Request request, DecodeResult result);
   void shutdownFinished();
@@ -42,7 +42,7 @@ class ImageLoader : public QObject {
  private:
   friend struct ImageLoaderTestAccess;
   void startPending();
-  void decodeRequest(const Request& request, const std::shared_ptr<std::atomic_bool>& cancel);
+  void decodeRequest(Request request, const std::shared_ptr<std::atomic_bool>& cancel);
   void complete(const Request& request, DecodeResult result, bool cancelled);
   QThread thread_;
   QObject* worker_;
@@ -50,7 +50,8 @@ class ImageLoader : public QObject {
   std::shared_ptr<std::atomic_bool> cancellation_;
   std::optional<Request> pending_;
   bool busy_ = false;
-  bool tentative_active_ = false;
+  Kind active_ = Kind::Foreground;
+  std::optional<Request> tentative_;
   bool delivering_ = false;
   bool stopping_ = false;
   // Accessed exclusively on the worker, including tentative adoption.

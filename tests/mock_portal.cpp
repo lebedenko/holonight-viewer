@@ -32,7 +32,7 @@ MockPortal::~MockPortal() { stop(); }
     return ::testing::AssertionFailure() << "mock portal cannot register " << path;
   }
   const auto reply = connection_.interface()->registerService(service, QDBusConnectionInterface::DontQueueService,
-                                                              QDBusConnectionInterface::DontAllowReplacement);
+                                                              QDBusConnectionInterface::AllowReplacement);
   if (!reply.isValid() || reply.value() != QDBusConnectionInterface::ServiceRegistered) {
     return ::testing::AssertionFailure() << "mock portal cannot own " << service;
   }

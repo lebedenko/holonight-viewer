@@ -21,6 +21,16 @@ struct DecodeResult {
   QSizeF svg_size = {};
   QImage svg_preview = {};
   HolonightImages::RuntimeStatus runtime = HolonightImages::RuntimeStatus::Success;
+
+  [[nodiscard]] bool cancelled() const {
+    return runtime == HolonightImages::RuntimeStatus::Cancelled ||
+           (runtime == HolonightImages::RuntimeStatus::Success && outcome == HolonightImages::Outcome::Cancelled);
+  }
+  [[nodiscard]] bool successful() const {
+    return runtime == HolonightImages::RuntimeStatus::Success && error.isEmpty() &&
+           (!outcome || outcome == HolonightImages::Outcome::Success) && (!image.isNull() || svg_data);
+  }
+  [[nodiscard]] bool cacheable() const { return successful() && !image.isNull(); }
 };
 
 QString rasterError(HolonightImages::Outcome outcome);

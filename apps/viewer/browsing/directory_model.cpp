@@ -19,7 +19,7 @@ bool naturalFileNameLess(const QString& left, const QString& right) {
   return HolonightFileBrowser::naturalFileNameLess(left, right);
 }
 
-DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& cancelled) {
+DirectoryResult scanDirectory(const QUrl& selected, const ScanCancellation& cancelled) {
   DirectoryResult result;
   const auto explicitUrl = normalizedLocalUrl(selected);
   const QFileInfo selectedInfo(explicitUrl.toLocalFile());
@@ -32,9 +32,8 @@ DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& canc
   const auto selectedPath = HolonightFileBrowser::nativePath(explicitUrl);
   const auto folder = selectedPath.left(std::max<qsizetype>(1, selectedPath.lastIndexOf('/')));
   // The containing-folder adapter retains Viewer's filtering and explicit-file policy.
-  auto cancel = std::shared_ptr<const std::atomic_bool>(&cancelled, [](auto*) {});
   HolonightFileBrowser::walkDirectory(
-      QFile::decodeName(folder), cancel, {}, -1, {},
+      QFile::decodeName(folder), cancelled, {}, -1, {},
       [&](const QList<DirectoryEntry>& entries, bool, const QString& error) {
         if (!error.isEmpty()) {
           result.urls.clear();
@@ -49,7 +48,7 @@ DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& canc
         }
       },
       folder);
-  if (cancelled.load()) {
+  if (cancelled->load()) {
     return {};
   }
   if (!result.urls.contains(explicitUrl)) {
@@ -61,7 +60,7 @@ DirectoryResult scanDirectory(const QUrl& selected, const std::atomic_bool& canc
   struct Cancelled {};
   try {
     std::ranges::sort(result.urls, [&cancelled](const QUrl& left, const QUrl& right) {
-      if (cancelled.load()) {
+      if (cancelled->load()) {
         throw Cancelled{};
       }
       return naturalFileNameLess(left.fileName(), right.fileName());
@@ -151,7 +150,7 @@ void DirectoryModel::startPending() {
   QMetaObject::invokeMethod(
       worker_,
       [this, selected, generation, cancel] {
-        auto result = scanner_(selected, *cancel);
+        auto result = scanner_(selected, cancel);
         QMetaObject::invokeMethod(
             this,
             [this, generation, result = std::move(result)] mutable {

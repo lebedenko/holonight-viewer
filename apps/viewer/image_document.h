@@ -29,30 +29,32 @@ class ImageDocument : public QObject {
   QML_UNCREATABLE("Created by the application")
   Q_PROPERTY(int thumbnailGeneration READ thumbnailGeneration NOTIFY thumbnailGenerationChanged)
   Q_PROPERTY(int orientation READ orientation NOTIFY orientationChanged)
-  Q_PROPERTY(QSize transformedDimensions READ transformedDimensions NOTIFY changed)
-  Q_PROPERTY(QString localPath READ localPath NOTIFY changed)
-  Q_PROPERTY(QUrl url READ url NOTIFY changed)
-  Q_PROPERTY(QString folderName READ folderName NOTIFY changed)
+  Q_PROPERTY(QSize transformedDimensions READ transformedDimensions NOTIFY orientationChanged)
+  Q_PROPERTY(QString localPath READ localPath NOTIFY selectionChanged)
+  Q_PROPERTY(QUrl url READ url NOTIFY selectionChanged)
+  Q_PROPERTY(QString folderName READ folderName NOTIFY selectionChanged)
   Q_PROPERTY(FolderGridModel* folder READ folder CONSTANT)
-  Q_PROPERTY(QString formattedFileSize READ formattedFileSize NOTIFY changed)
-  Q_PROPERTY(QString summaryLine READ summaryLine NOTIFY changed)
-  Q_PROPERTY(QString transformedLine READ transformedLine NOTIFY changed)
-  Q_PROPERTY(QString modifiedText READ modifiedText NOTIFY changed)
-  Q_PROPERTY(QString displayPath READ displayPath NOTIFY changed)
-  Q_PROPERTY(QList<InformationSection> informationSections READ informationSections NOTIFY changed)
+  Q_PROPERTY(QString formattedFileSize READ formattedFileSize NOTIFY informationChanged)
+  Q_PROPERTY(QString summaryLine READ summaryLine NOTIFY informationChanged)
+  Q_PROPERTY(QString transformedLine READ transformedLine NOTIFY orientationChanged)
+  Q_PROPERTY(QString modifiedText READ modifiedText NOTIFY informationChanged)
+  Q_PROPERTY(QString displayPath READ displayPath NOTIFY selectionChanged)
+  Q_PROPERTY(QList<InformationSection> informationSections READ informationSections NOTIFY informationChanged)
+  Q_PROPERTY(InformationSection fileSection READ fileSection NOTIFY informationChanged)
+  Q_PROPERTY(QList<InformationSection> textSections READ textSections NOTIFY informationChanged)
   Q_PROPERTY(ClipboardController* clipboard READ clipboard CONSTANT)
   Q_PROPERTY(AnimationController* animation READ animation CONSTANT)
-  Q_PROPERTY(State state READ state NOTIFY changed)
-  Q_PROPERTY(QString fileName READ fileName NOTIFY changed)
-  Q_PROPERTY(QString error READ error NOTIFY changed)
+  Q_PROPERTY(State state READ state NOTIFY stateChanged)
+  Q_PROPERTY(QString fileName READ fileName NOTIFY selectionChanged)
+  Q_PROPERTY(QString error READ error NOTIFY stateChanged)
   Q_PROPERTY(QImage image READ image NOTIFY imageChanged)
   Q_PROPERTY(QImage previewImage READ previewImage NOTIFY previewImageChanged)
-  Q_PROPERTY(int position READ position NOTIFY changed)
-  Q_PROPERTY(int count READ count NOTIFY changed)
-  Q_PROPERTY(bool scanning READ scanning NOTIFY changed)
-  Q_PROPERTY(bool canPrevious READ canPrevious NOTIFY changed)
-  Q_PROPERTY(bool canNext READ canNext NOTIFY changed)
-  Q_PROPERTY(QString folderError READ folderError NOTIFY changed)
+  Q_PROPERTY(int position READ position NOTIFY browsingChanged)
+  Q_PROPERTY(int count READ count NOTIFY browsingChanged)
+  Q_PROPERTY(bool scanning READ scanning NOTIFY browsingChanged)
+  Q_PROPERTY(bool canPrevious READ canPrevious NOTIFY browsingChanged)
+  Q_PROPERTY(bool canNext READ canNext NOTIFY browsingChanged)
+  Q_PROPERTY(QString folderError READ folderError NOTIFY browsingChanged)
   Q_PROPERTY(QStringList nameFilters READ nameFilters CONSTANT)
 
  public:
@@ -92,6 +94,8 @@ class ImageDocument : public QObject {
   [[nodiscard]] QString displayPath() const;
   // Ordered values for Camera, Location and File; sections without lines are omitted.
   [[nodiscard]] QList<InformationSection> informationSections() const;
+  [[nodiscard]] InformationSection fileSection() const;
+  [[nodiscard]] QList<InformationSection> textSections() const;
   [[nodiscard]] QString formattedFileSize() const;
   [[nodiscard]] const ImageInformation& information() const { return information_; }
   ClipboardController* clipboard() { return &clipboard_; }
@@ -109,6 +113,7 @@ class ImageDocument : public QObject {
   [[nodiscard]] HolonightFileBrowser::SvgSourcePtr isolatedSvg() const {
     return state_ == Ready && !stopping_ ? svg_data_ : nullptr;
   }
+  [[nodiscard]] std::shared_ptr<SvgRuntimeSelection> viewportRuntime() const { return svg_runtime_; }
   void failIsolatedSvg(const QString& error);
   [[nodiscard]] QSizeF svgSize() const { return svg_size_; }
   [[nodiscard]] int position() const { return selected_index_ + 1; }
@@ -135,6 +140,11 @@ class ImageDocument : public QObject {
   void pastedPathOpened();
   void openingFailed(QString fileName, QString error);
   void changed();
+  void selectionChanged();
+  void stateChanged();
+  void informationChanged();
+  void browsingChanged();
+  void directoryChanged();
   void imageChanged();
   void previewImageChanged();
   void thumbnailGenerationChanged();
@@ -146,14 +156,16 @@ class ImageDocument : public QObject {
 
  private:
   friend struct ImageDocumentTestAccess;
-  friend class ImageCanvas;
   ImageDocument(const HolonightFileBrowser::ImageRuntimeOptions& runtime,
                 std::shared_ptr<SvgRuntimeSelection> svgRuntime, QObject* parent);
   using Request = ImageLoader::Request;
   bool commitPastedPath(const Request& request, const DecodeResult& result);
   void complete(const Request& request, DecodeResult result);
   void applyDecoded(DecodeResult result);
-  void select(const QUrl& url);
+  void applyTransform(TransformOperation operation);
+  void clearContent();
+  void beginSelection(const QUrl& url, int index);
+  void select(const QUrl& url, int index);
   void navigate(int direction);
   void maybePrefetch();
   enum class ShutdownParticipant : std::uint8_t { Loader, Directory, Clipboard, Animation };
@@ -163,6 +175,7 @@ class ImageDocument : public QObject {
   int thumbnail_generation_ = 0;
   int orientation_ = 0;
   ImageInformation information_;
+  mutable std::optional<QList<InformationSection>> sections_;
   DirectoryModel directory_;
   FolderGridModel grid_model_{&directory_};
   QUrl selected_url_;
@@ -173,6 +186,7 @@ class ImageDocument : public QObject {
   QSet<ShutdownParticipant> pending_shutdown_;
   ImageLoader loader_;
   quint64 request_id_ = 0;
+  quint64 tentative_id_ = 0;
   bool stopping_ = false;
   State state_ = Empty;
   QString file_name_;

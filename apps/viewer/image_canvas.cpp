@@ -43,7 +43,7 @@ void ImageCanvas::setViewportDocument(ImageDocument* document) {
   }
   viewport_document_ = document;
   if (document != nullptr) {
-    connect(document, &ImageDocument::changed, this, &ImageCanvas::syncViewportDocument);
+    connect(document, &ImageDocument::stateChanged, this, &ImageCanvas::syncViewportDocument);
     connect(document, &ImageDocument::shutdownStarted, this, &ImageCanvas::syncViewportDocument);
     connect(document, &QObject::destroyed, this, [this] { setViewportDocument(nullptr); });
   }
@@ -86,7 +86,7 @@ void ImageCanvas::launchViewport() {
     return;
   }
   viewport_pending_ = false;
-  if (!viewport_document_->svg_runtime_) {
+  if (!viewport_document_->viewportRuntime()) {
     viewport_document_->failIsolatedSvg(
         HolonightFileBrowser::imageRuntimeError(HolonightImages::RuntimeStatus::Unavailable));
     return;
@@ -108,8 +108,8 @@ void ImageCanvas::launchViewport() {
   const auto generation = generation_;
   auto reply = std::make_shared<HolonightImages::IsolatedResult<HolonightImages::SvgRenderResult>>();
   viewport_cancelled_.store(false);
-  viewport_thread_ = QThread::create([source = viewport_source_, runtime = viewport_document_->svg_runtime_, viewport,
-                                      transform, reply, cancel = &viewport_cancelled_] {
+  viewport_thread_ = QThread::create([source = viewport_source_, runtime = viewport_document_->viewportRuntime(),
+                                      viewport, transform, reply, cancel = &viewport_cancelled_] {
     QBuffer bytes;
     bytes.setData(source->bytes);
     bytes.open(QIODevice::ReadOnly);
@@ -229,8 +229,9 @@ void ImageCanvas::actualSize() {
   refresh();
 }
 void ImageCanvas::zoom(qreal factor, QPointF anchor) {
-  view_.zoom(factor, anchor);
-  refresh();
+  if (view_.zoom(factor, anchor)) {
+    refresh();
+  }
 }
 void ImageCanvas::zoomSteps(qreal steps, QPointF anchor) {
   if (std::isfinite(steps)) {
@@ -238,8 +239,9 @@ void ImageCanvas::zoomSteps(qreal steps, QPointF anchor) {
   }
 }
 void ImageCanvas::pan(QPointF delta) {
-  view_.pan(delta);
-  refresh();
+  if (view_.pan(delta)) {
+    refresh();
+  }
 }
 QRectF ImageCanvas::fitRect(QSize image, QSizeF canvas) {
   ViewGeometry view;

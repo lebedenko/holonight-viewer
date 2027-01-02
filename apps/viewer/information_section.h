@@ -4,6 +4,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 struct InformationSection {
@@ -13,9 +14,11 @@ struct InformationSection {
   Q_PROPERTY(QString key MEMBER key)
   Q_PROPERTY(QString label MEMBER label)
   Q_PROPERTY(QStringList lines MEMBER lines)
+  Q_PROPERTY(QVariantList rows MEMBER rows)
  public:
   QString key;
   QString label;
   QStringList lines;
+  QVariantList rows;
   bool operator==(const InformationSection&) const = default;
 };

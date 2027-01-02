@@ -16,12 +16,8 @@ HnPopupCard {
     readonly property real windowWidth: parent ? parent.width : 0
     readonly property real windowHeight: parent ? parent.height : 0
     // FILE is laid out separately from the text-only sections.
-    readonly property list<informationSection> textSections: document.informationSections.filter(section => section.key !== "File")
-    readonly property informationSection fileSection: document.informationSections.find(section => section.key === "File") ?? ({
-            key: "",
-            label: "",
-            lines: []
-        })
+    readonly property list<informationSection> textSections: document.textSections
+    readonly property informationSection fileSection: document.fileSection
     component SectionLabel: HnLabel {
         Layout.fillWidth: true
         role: HnTypographyRole.Caption
@@ -135,14 +131,7 @@ HnPopupCard {
                         Layout.fillWidth: true
                         Accessible.role: Accessible.Grouping
                         Accessible.name: modelData.label
-                        rows: [
-                            {
-                                heading: modelData.label
-                            }
-                        ].concat(modelData.lines.map(line => ({
-                                    label: "",
-                                    value: line
-                                })))
+                        rows: modelData.rows
                         labelWidth: 0
                     }
                 }

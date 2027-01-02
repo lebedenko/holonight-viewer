@@ -8,6 +8,7 @@
 #include "wayland_foreign_export.h"
 
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QDBusPendingCall>
@@ -19,6 +20,7 @@
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -104,6 +106,38 @@ class PortalChooserFixture {
   QSignalSpy fallback{&chooser, &PortalFileChooser::fallbackShownChanged};
 };
 }  // namespace
+
+TEST(PortalFileChooser, ReplacedServiceEndsAcknowledgedRequest) {
+  PortalChooserFixture fixture;
+  ASSERT_TRUE(fixture.start());
+  QSignalSpy ended(&fixture.chooser, &PortalFileChooser::portalEnded);
+  ASSERT_TRUE(fixture.requestAndAwait());
+  auto* bus = QDBusConnection::sessionBus().interface();
+  const auto replacement = bus->registerService(MockPortal::service, QDBusConnectionInterface::ReplaceExistingService);
+  ASSERT_EQ(replacement.value(), QDBusConnectionInterface::ServiceRegistered);
+  const auto cleanup = qScopeGuard([&] { bus->unregisterService(MockPortal::service); });
+  ASSERT_TRUE(QTest::qWaitFor([&] { return ended.size() == 1; }));
+  EXPECT_FALSE(fixture.chooser.awaitingResponseForTesting());
+  EXPECT_EQ(fixture.outcomes(), 0);
+}
+
+TEST(PortalFileChooser, LostOwnerEndsOnlyItsOwnRequest) {
+  PortalChooserFixture fixture;
+  ASSERT_TRUE(fixture.start());
+  QSignalSpy ended(&fixture.chooser, &PortalFileChooser::portalEnded);
+  ASSERT_TRUE(fixture.requestAndAwait());
+  const auto old = fixture.portal.calls().last().handle;
+  fixture.portal.stop();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return ended.size() == 1; }));
+  EXPECT_EQ(fixture.outcomes(), 0);
+  ASSERT_TRUE(fixture.portal.start());
+  ASSERT_TRUE(fixture.requestAndAwait());
+  fixture.portal.emitResponse(old, 0);
+  fixture.portal.emitResponse(fixture.portal.calls().last().handle, 1);
+  ASSERT_TRUE(QTest::qWaitFor([&] { return fixture.cancelled.size() == 1; }));
+  EXPECT_TRUE(fixture.finished.isEmpty());
+  EXPECT_EQ(ended.size(), 1);
+}
 
 TEST(PortalFileChooser, SendsOneOpenFileWithRequestOptions) {
   PortalChooserFixture fixture;
